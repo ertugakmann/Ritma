@@ -1,5 +1,16 @@
-"""ORM models live here (from Phase 3).
+"""ORM models. Import every model here so Alembic sees them via `Base.metadata`."""
+from app.models.programme import Exercise, Programme, ProgrammeDay, ProgrammeExercise
+from app.models.user import AuthSession, User
+from app.models.workout import WorkoutSession, WorkoutSessionExercise, WorkoutSet
 
-Import each model module in this package so Alembic autogenerate can see it
-through `Base.metadata`.
-"""
+__all__ = [
+    "AuthSession",
+    "Exercise",
+    "Programme",
+    "ProgrammeDay",
+    "ProgrammeExercise",
+    "User",
+    "WorkoutSession",
+    "WorkoutSessionExercise",
+    "WorkoutSet",
+]
