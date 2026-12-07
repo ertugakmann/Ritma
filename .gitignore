@@ -40,3 +40,16 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
+
+# local-only project guide
+/CLAUDE.md
+
+# keep the documented example env file tracked (real .env files stay ignored)
+!.env.example
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.egg-info/
