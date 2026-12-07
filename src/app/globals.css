@@ -1,0 +1,100 @@
+@import "tailwindcss";
+
+/*
+ * Ritma design tokens.
+ * Everything visual (colour, type, radius, layout sizes) is defined here so
+ * components only reference semantic utilities such as `bg-surface`,
+ * `text-fg-muted` or `rounded-card`.
+ */
+@theme {
+  /* Colour — dark by default. Surfaces step up in lightness with elevation. */
+  --color-canvas: #0a0b0d;
+  --color-surface: #111317;
+  --color-surface-raised: #181b20;
+  --color-border: #23272e;
+  --color-border-strong: #333944;
+
+  --color-fg: #eceef1;
+  --color-fg-muted: #9ba1ab;
+  --color-fg-subtle: #727985;
+
+  /* One restrained accent, plus two functional status colours. */
+  --color-accent: #7fdca4;
+  --color-accent-fg: #05140b;
+  --color-accent-soft: #7fdca41f;
+  --color-warning: #e3a74f;
+  --color-warning-soft: #e3a74f1f;
+  --color-danger: #e5766b;
+  --color-danger-soft: #e5766b1f;
+
+  /* Typography */
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --text-label: 0.6875rem;
+  --text-label--line-height: 1rem;
+  --text-label--letter-spacing: 0.08em;
+  --text-stat: 2rem;
+  --text-stat--line-height: 2.25rem;
+  --text-stat--letter-spacing: -0.02em;
+
+  /* Radii */
+  --radius-control: 0.625rem;
+  --radius-card: 0.875rem;
+
+  /* Layout sizes (usable as w-sidebar, pb-bottom-nav, …) */
+  --spacing-sidebar: 15rem;
+  --spacing-bottom-nav: 4rem;
+  --spacing-header: 3.5rem;
+
+  /* Motion */
+  --animate-fade-up: fade-up 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-pulse-soft: pulse-soft 1.6s ease-in-out infinite;
+
+  @keyframes fade-up {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes pulse-soft {
+    50% {
+      opacity: 0.55;
+    }
+  }
+}
+
+:root {
+  color-scheme: dark;
+}
+
+html {
+  background-color: var(--color-canvas);
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  background-color: var(--color-canvas);
+  color: var(--color-fg);
+  font-family: var(--font-sans);
+  overflow-x: hidden;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
