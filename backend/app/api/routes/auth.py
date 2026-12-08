@@ -87,9 +87,8 @@ def _invalid_credentials() -> HTTPException:
 
 @router.get("/me", response_model=UserResponse)
 def me(user: CurrentUser) -> User:
-    # Sliding expiry (and its re-issued cookie) is handled inside get_current_user. The
-    # cookie rides on the injected response, which FastAPI merges because we return data,
-    # not our own Response object.
+    # Sliding expiry is handled inside get_current_user; SessionCookieMiddleware puts the
+    # re-issued cookie on the response.
     return user
 
 

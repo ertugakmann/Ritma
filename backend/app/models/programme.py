@@ -104,6 +104,11 @@ class Exercise(Base):
     equipment: Mapped[str | None] = mapped_column(String(50))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
+    @property
+    def is_shared(self) -> bool:
+        """Plain Python, not a column: shared exercises have no owner."""
+        return self.user_id is None
+
 
 class ProgrammeExercise(Base):
     """Planned targets for an exercise on a programme day (not performed data)."""

@@ -5,6 +5,7 @@ from fastapi import Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.session_cookie import REFRESHED_SESSION_COOKIE
 from app.core.config import Settings, get_settings
 from app.core.security import hash_token
 from app.core.sessions import SESSION_COOKIE_NAME, SESSION_TTL, looks_like_token
@@ -43,6 +44,14 @@ def delete_session_cookie(response: Response, settings: Settings) -> None:
     )
 
 
+def session_cookie_header(token: str, settings: Settings) -> bytes:
+    """The exact Set-Cookie value set_session_cookie produces, for SessionCookieMiddleware."""
+    carrier = Response()
+    set_session_cookie(carrier, token, settings)
+    [value] = [value for name, value in carrier.raw_headers if name == b"set-cookie"]
+    return value
+
+
 def _unauthenticated() -> HTTPException:
     # One message for every failure, so a caller can't tell why a token was refused.
     return HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
@@ -50,7 +59,6 @@ def _unauthenticated() -> HTTPException:
 
 def get_current_user(
     request: Request,
-    response: Response,
     db: DbSession,
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> User:
@@ -59,6 +67,9 @@ def get_current_user(
     Sliding expiry: once less than half of the 30 days is left, the session is extended
     to a full 30 days and the cookie is re-issued (the browser would otherwise drop it at
     the old time). Fresh sessions cause no database write at all.
+
+    The re-issued cookie is recorded on request.state, and SessionCookieMiddleware adds
+    it to the response, whatever that response turns out to be (errors included).
     """
     token = request.cookies.get(SESSION_COOKIE_NAME)
     if not looks_like_token(token):
@@ -73,8 +84,8 @@ def get_current_user(
     now = datetime.now(UTC)
     if auth_session.expires_at - now < SESSION_TTL / 2:
         auth_session.expires_at = now + SESSION_TTL
-        db.commit()
-        set_session_cookie(response, token, settings)
+        db.commit()  # recorded only once the extension is permanent
+        setattr(request.state, REFRESHED_SESSION_COOKIE, session_cookie_header(token, settings))
     user = db.get(User, auth_session.user_id)
     if user is None:  # the FK cascade makes this unreachable; fail closed anyway
         raise _unauthenticated()

@@ -27,7 +27,13 @@ EXPECTED_TABLES = {
 @pytest.fixture
 def temp_db() -> Iterator[str]:
     name = f"ritma_migration_test_{uuid.uuid4().hex[:8]}"
-    admin = create_engine(get_settings().database_url.set(database="postgres"), isolation_level="AUTOCOMMIT")
+    # connect_timeout like the app's engine: without it, a host that resolves to an
+    # unreachable address first (e.g. localhost -> ::1) can make a connect wait forever.
+    admin = create_engine(
+        get_settings().database_url.set(database="postgres"),
+        isolation_level="AUTOCOMMIT",
+        connect_args={"connect_timeout": 3},
+    )
     with admin.connect() as conn:
         conn.execute(text(f'CREATE DATABASE "{name}"'))
     yield name
@@ -47,7 +53,7 @@ def alembic(db: str, *args: str) -> str:
 
 
 def query(db: str, sql: str) -> list:
-    engine = create_engine(get_settings().database_url.set(database=db))
+    engine = create_engine(get_settings().database_url.set(database=db), connect_args={"connect_timeout": 3})
     with engine.connect() as conn:
         rows = conn.execute(text(sql)).all()
     engine.dispose()

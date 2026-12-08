@@ -8,7 +8,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.errors import UnhandledErrorMiddleware, password_busy_handler, validation_error_handler
 from app.api.origin import OriginCheckMiddleware
 from app.api.rate_limit import rate_limit_handler
-from app.api.routes import auth, health
+from app.api.session_cookie import SessionCookieMiddleware
+from app.api.routes import auth, exercises, health
 from app.core.config import get_settings
 from app.core.rate_limit import RateLimitExceeded, create_auth_rate_limiter
 from app.core.security import PasswordHashingBusyError, warm_up_dummy_hash
@@ -27,10 +28,13 @@ def create_app() -> FastAPI:
     app.state.rate_limiter = create_auth_rate_limiter(settings)
     app.state.trusted_proxies = settings.trusted_proxy_networks
     # Middleware added first is innermost. Request path:
-    #   ServerError -> ... -> CORS -> OriginCheck -> UnhandledError -> routes
+    #   ServerError -> ... -> CORS -> OriginCheck -> SessionCookie -> UnhandledError -> routes
     # CORS lets the browser read responses (including our generic 500s, which is why
     # UnhandledError sits inside it); the Origin check blocks cross-site unsafe requests.
+    # SessionCookie sits just outside UnhandledError so a cookie re-issued by sliding
+    # expiry also reaches the browser on error responses, generic 500s included.
     app.add_middleware(UnhandledErrorMiddleware)
+    app.add_middleware(SessionCookieMiddleware)
     app.add_middleware(OriginCheckMiddleware, allowed_origins=origins)
     app.add_middleware(
         CORSMiddleware,
@@ -44,6 +48,7 @@ def create_app() -> FastAPI:
     app.add_exception_handler(PasswordHashingBusyError, password_busy_handler)  # type: ignore[arg-type]
     app.include_router(health.router)
     app.include_router(auth.router)
+    app.include_router(exercises.router)
     return app
 
 

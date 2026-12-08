@@ -41,10 +41,10 @@ The same `.env` is read by Docker Compose and by the backend, so the settings ca
 
 | Who connects | `POSTGRES_HOST` | `POSTGRES_PORT` |
 | --- | --- | --- |
-| FastAPI on your machine (current setup) | `localhost` | the published port (default `5433`) |
+| FastAPI on your machine (current setup) | `127.0.0.1` | the published port (default `5433`) |
 | A future FastAPI container | `postgres` (the Compose service name) | `5432` (container-internal) |
 
-Never use `localhost` between containers. The default host port is `5433` so it does not clash with a PostgreSQL already on `5432`; change `POSTGRES_PORT` if needed.
+Use `127.0.0.1`, not `localhost`, on your machine: `localhost` can resolve to IPv6 `::1` first, where Docker does not publish the port, which delays or hangs connections. Never use `localhost` between containers. The default host port is `5433` so it does not clash with a PostgreSQL already on `5432`; change `POSTGRES_PORT` if needed.
 
 ### 2. Start PostgreSQL
 
@@ -109,7 +109,7 @@ New connection → PostgreSQL, with:
 
 | Field | Value |
 | --- | --- |
-| Host | `localhost` |
+| Host | `127.0.0.1` |
 | Port | your `POSTGRES_PORT` (default `5433`) |
 | Database | your `POSTGRES_DB` (default `ritma`) |
 | Username | your `POSTGRES_USER` (default `ritma`) |
