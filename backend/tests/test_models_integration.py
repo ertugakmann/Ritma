@@ -5,18 +5,15 @@ migrations are never touched. The schema is applied with schema_translate_map,
 which only translates ORM/Core constructs: never use raw text() SQL on the
 model tables here, it would hit the default (public) schema.
 """
-import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import Engine, delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 import app.models  # noqa: F401
-from app.db.base import Base
-from app.db.session import get_engine
 from app.models import (
     Exercise, Programme, ProgrammeDay, ProgrammeExercise, User,
     WorkoutSession, WorkoutSessionExercise, WorkoutSet,
@@ -26,18 +23,10 @@ pytestmark = pytest.mark.integration
 
 
 @pytest.fixture
-def db() -> Iterator[Session]:
-    schema = f"test_{uuid.uuid4().hex[:8]}"
-    engine = get_engine()
-    with engine.begin() as conn:
-        conn.execute(text(f'CREATE SCHEMA "{schema}"'))
-    scoped = engine.execution_options(schema_translate_map={None: schema})
-    Base.metadata.create_all(scoped)
-    with Session(scoped) as session:
+def db(scoped_engine: Engine) -> Iterator[Session]:
+    with Session(scoped_engine) as session:
         yield session
         session.rollback()
-    with engine.begin() as conn:
-        conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
 
 
 def make_user(db: Session, email: str = "a@example.com") -> User:

@@ -13,6 +13,7 @@ def get_engine() -> Engine:
     return create_engine(
         get_settings().database_url,
         pool_pre_ping=True,  # detect connections dropped by the server
+        hide_parameters=True,  # keep emails/password hashes out of error messages and logs
         connect_args={"connect_timeout": 3},  # fail fast when the DB is down
     )
 
