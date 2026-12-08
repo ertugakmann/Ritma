@@ -11,6 +11,9 @@ import { ApiConfigError } from "../api/config.ts";
  *   loading --anything else> error
  * and refresh() can move any state to any of the three results. It never goes back to
  * `loading`, and a failed refresh never keeps the previous user.
+ *
+ *   any --logout ok-----> unauthenticated   (no /auth/me needed: the backend said so)
+ *   any --logout failed-> unchanged         (an outage never signs anyone out locally)
  */
 export interface AuthStore {
   subscribe(listener: () => void): () => void;
@@ -22,6 +25,13 @@ export interface AuthStore {
   start(): void;
   /** Called on unmount: cancels the request in flight and ignores its result. */
   stop(): void;
+  /**
+   * Sends the logout request. Once it succeeds the state becomes `unauthenticated` and any
+   * session check still running is cancelled, since its answer predates the logout.
+   * If it fails, the state is left as it was and the promise rejects with the error.
+   * While one logout is running, further calls share it instead of sending another.
+   */
+  logout(send: () => Promise<unknown>): Promise<void>;
 }
 
 const LOADING: AuthState = { status: "loading" };
@@ -71,6 +81,7 @@ export function createAuthStore(fetchUser: (signal: AbortSignal) => Promise<unkn
   let inFlight: AbortController | null = null;
   let newest: Promise<AuthState> | null = null; // the promise of the latest request
   let stopped = false;
+  let loggingOut: Promise<void> | null = null; // the logout request in flight, if any
 
   function setState(next: AuthState): void {
     if (sameState(state, next)) return; // same result: keep the object, skip re-renders
@@ -89,6 +100,20 @@ export function createAuthStore(fetchUser: (signal: AbortSignal) => Promise<unkn
     }
     // A call that was superseded reports the outcome of the newest request, not a stale one.
     return request === latestRequest ? state : (newest ?? state);
+  }
+
+  /** Makes every session check still running stale, and cancels its request. */
+  function cancelChecks(): void {
+    latestRequest++;
+    newest = null;
+    inFlight?.abort();
+    inFlight = null;
+  }
+
+  async function sendLogout(send: () => Promise<unknown>): Promise<void> {
+    await send(); // rejects unless the backend confirmed it, leaving the state untouched
+    cancelChecks();
+    setState(UNAUTHENTICATED);
   }
 
   function refresh(): Promise<AuthState> {
@@ -117,10 +142,14 @@ export function createAuthStore(fetchUser: (signal: AbortSignal) => Promise<unkn
     },
     stop() {
       stopped = true;
-      latestRequest++; // whatever is still running is now stale
-      newest = null;
-      inFlight?.abort();
-      inFlight = null;
+      cancelChecks();
+    },
+    logout(send) {
+      // .finally() always runs after this assignment, even if send() throws synchronously.
+      loggingOut ??= sendLogout(send).finally(() => {
+        loggingOut = null;
+      });
+      return loggingOut;
     },
   };
 }

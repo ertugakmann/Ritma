@@ -284,3 +284,144 @@ describe("network failures", () => {
     );
   });
 });
+
+describe("timeouts", () => {
+  beforeEach(() => mock.timers.enable({ apis: ["setTimeout"] }));
+  afterEach(() => mock.timers.reset());
+
+  /** Lets pending promise callbacks run (setImmediate is not faked). */
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+  /** Like a real fetch that never answers: it only settles when its signal aborts. */
+  function hangingFetch() {
+    const signals: AbortSignal[] = [];
+    stubFetch((_input, init) => {
+      const signal = init.signal!;
+      signals.push(signal);
+      return new Promise<Response>((_resolve, reject) => {
+        const abort = () => reject(signal.reason ?? new DOMException("aborted", "AbortError"));
+        if (signal.aborted) abort();
+        else signal.addEventListener("abort", abort, { once: true });
+      });
+    });
+    return signals;
+  }
+
+  it("gives up after timeoutMs with a safe network ApiError, and aborts the request", async () => {
+    const signals = hangingFetch();
+    const pending = apiRequest("/auth/me", { timeoutMs: 15_000 });
+    await flush();
+    mock.timers.tick(14_999);
+    await flush();
+    assert.equal(signals[0].aborted, false, "not before the timeout");
+    mock.timers.tick(1);
+    const error = await failure(pending);
+    assert.equal(error.kind, "network");
+    assert.equal(error.status, null);
+    assert.equal(error.timedOut, true);
+    assert.equal(error.message, "The server took too long to respond. Please try again.");
+    assert.equal(signals[0].aborted, true, "the request is not left running");
+  });
+
+  it("an ordinary network failure is not marked as a timeout", async () => {
+    stubFetch(() => {
+      throw new TypeError("Failed to fetch");
+    });
+    const error = await failure(apiRequest("/auth/me", { timeoutMs: 1_000 }));
+    assert.equal(error.timedOut, false);
+    assert.equal(error.message, "Could not reach the server. Check your connection and try again.");
+  });
+
+  it("covers a response body that stalls after the headers arrive", async () => {
+    stubFetch((_input, init) => {
+      const signal = init.signal!;
+      const body = new ReadableStream({
+        start(controller) {
+          signal.addEventListener("abort", () => controller.error(new DOMException("aborted", "AbortError")));
+        },
+      });
+      return new Response(body, { status: 200, headers: { "content-type": "application/json" } });
+    });
+    const pending = apiRequest("/auth/me", { timeoutMs: 5_000 });
+    await flush();
+    mock.timers.tick(5_000);
+    const error = await failure(pending);
+    assert.equal(error.timedOut, true);
+  });
+
+  it("a caller's cancellation is rethrown as-is, never reported as a timeout", async () => {
+    const signals = hangingFetch();
+    const caller = new AbortController();
+    const pending = apiRequest("/auth/me", { signal: caller.signal, timeoutMs: 15_000 });
+    await flush();
+    caller.abort();
+    await assert.rejects(pending, (error: unknown) => error instanceof DOMException && error.name === "AbortError");
+    assert.equal(signals[0].aborted, true);
+  });
+
+  it("an already-cancelled caller signal aborts at once, without a timeout error", async () => {
+    const signals = hangingFetch();
+    const caller = new AbortController();
+    caller.abort();
+    await assert.rejects(
+      apiRequest("/auth/me", { signal: caller.signal, timeoutMs: 15_000 }),
+      (error: unknown) => error instanceof DOMException && error.name === "AbortError",
+    );
+    assert.equal(signals[0].aborted, true);
+  });
+
+  it("if both happen, the caller's cancellation wins", async () => {
+    const signals = hangingFetch();
+    const caller = new AbortController();
+    const pending = apiRequest("/auth/me", { signal: caller.signal, timeoutMs: 1_000 });
+    await flush();
+    mock.timers.tick(1_000); // the timer fires and aborts the request...
+    caller.abort(); // ...and the caller cancels before the rejection is handled
+    await assert.rejects(pending, (error: unknown) => !(error instanceof ApiError));
+    assert.equal(signals[0].aborted, true);
+  });
+
+  it("clears the timer and the caller listener once the request finishes", async () => {
+    let requestSignal: AbortSignal | undefined;
+    stubFetch((_input, init) => {
+      requestSignal = init.signal!;
+      return json({ id: 1 });
+    });
+    const caller = new AbortController();
+    const removed = mock.method(caller.signal, "removeEventListener");
+    assert.deepEqual(await apiRequest("/auth/me", { signal: caller.signal, timeoutMs: 1_000 }), { id: 1 });
+    assert.equal(removed.mock.callCount(), 1, "the caller listener is removed");
+    mock.timers.tick(10_000);
+    assert.equal(requestSignal!.aborted, false, "the timer no longer fires");
+    caller.abort();
+    assert.equal(requestSignal!.aborted, false, "a later caller abort no longer reaches it");
+  });
+
+  it("clears the timer when the request fails too", async () => {
+    let requestSignal: AbortSignal | undefined;
+    stubFetch((_input, init) => {
+      requestSignal = init.signal!;
+      return json({ detail: "x" }, 500);
+    });
+    await failure(apiRequest("/auth/me", { timeoutMs: 1_000 }));
+    mock.timers.tick(10_000);
+    assert.equal(requestSignal!.aborted, false);
+  });
+
+  it("without timeoutMs, nothing changes: the caller's own signal is passed through", async () => {
+    const { call } = stubFetch(() => json({}));
+    const caller = new AbortController();
+    await apiRequest("/auth/me", { signal: caller.signal });
+    assert.equal(call()[1].signal, caller.signal);
+    await apiRequest("/auth/me");
+    assert.equal(call(1)[1].signal, undefined);
+  });
+
+  for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    it(`rejects an invalid timeoutMs (${bad}) without sending anything`, async () => {
+      const { stub } = stubFetch(() => json({}));
+      await assert.rejects(apiRequest("/auth/me", { timeoutMs: bad }), TypeError);
+      assert.equal(stub.mock.callCount(), 0);
+    });
+  }
+});

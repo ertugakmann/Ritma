@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { UserRound } from "lucide-react";
+import { AccountMenu } from "./account-menu";
 import { Logo } from "./logo";
 import { TodayDate, TodayDateFallback } from "./today-date";
 
@@ -16,13 +16,7 @@ export function Header() {
             <TodayDate />
           </Suspense>
         </div>
-        <div
-          role="img"
-          aria-label="Profile placeholder"
-          className="grid size-9 shrink-0 place-items-center rounded-full border border-border-strong bg-surface-raised text-fg-muted"
-        >
-          <UserRound className="size-[18px]" aria-hidden="true" />
-        </div>
+        <AccountMenu />
       </div>
     </header>
   );

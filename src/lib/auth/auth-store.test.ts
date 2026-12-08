@@ -91,6 +91,11 @@ describe("session check results", () => {
     assert.deepEqual(state, { status: "error", reason: "network" });
   });
 
+  it("a timed-out check is a network error, never unauthenticated", async () => {
+    const state = await stateAfterStart(sequence(new ApiError({ kind: "network", status: null, timedOut: true })));
+    assert.deepEqual(state, { status: "error", reason: "network" });
+  });
+
   it("an invalid-response ApiError is an error", async () => {
     const state = await stateAfterStart(sequence(new ApiError({ kind: "invalid-response", status: 200 })));
     assert.deepEqual(state, { status: "error", reason: "invalid-response" });
@@ -126,8 +131,16 @@ describe("session check results", () => {
   });
 
   it("the auth code never touches browser storage or cookies", () => {
-    for (const file of ["auth-store.ts", "auth-context.ts"]) {
-      const source = readFileSync(new URL(`./${file}`, import.meta.url), "utf8");
+    for (const file of [
+      "./auth-store.ts",
+      "./auth-context.ts",
+      "./guard.ts",
+      "./session-messages.ts",
+      "../../components/auth/use-logout.ts",
+      "../../components/auth/auth-guard.tsx",
+      "../../components/layout/account-menu.tsx",
+    ]) {
+      const source = readFileSync(new URL(file, import.meta.url), "utf8");
       assert.doesNotMatch(source, /localStorage|sessionStorage|document\.cookie|indexedDB/);
     }
   });
@@ -331,5 +344,130 @@ describe("concurrency and cleanup", () => {
     for (const outcome of [USER, httpError(401), httpError(500), new TypeError("x"), null]) {
       assert.notEqual((await stateAfterStart(sequence(outcome))).status, "loading");
     }
+  });
+});
+
+describe("logout", () => {
+  /** A logout request you settle by hand, counting how often it was sent. */
+  function manualLogout() {
+    const sent: { resolve: () => void; reject: (e: unknown) => void }[] = [];
+    const send = () =>
+      new Promise<void>((resolve, reject) => {
+        sent.push({ resolve, reject });
+      });
+    return { send, sent };
+  }
+
+  async function signedIn(fetchUser: Fetcher = sequence(USER)) {
+    const store = createAuthStore(fetchUser);
+    store.start();
+    await settle();
+    assert.equal(store.getSnapshot().status, "authenticated");
+    return store;
+  }
+
+  it("a confirmed logout is unauthenticated, without asking /auth/me again", async () => {
+    const fetchUser = sequence(USER);
+    const store = await signedIn(fetchUser);
+    await store.logout(async () => undefined); // the API client returns undefined for a 204
+    assert.deepEqual(store.getSnapshot(), { status: "unauthenticated" });
+    assert.equal(fetchUser.count(), 1);
+  });
+
+  for (const [label, failure] of [
+    ["a network error", new ApiError({ kind: "network", status: null })],
+    ["a timeout", new ApiError({ kind: "network", status: null, timedOut: true })],
+    ["a 500", httpError(500)],
+    ["a 503", httpError(503)],
+    ["a 403 (origin check)", httpError(403)],
+    ["an invalid response", new ApiError({ kind: "invalid-response", status: 200 })],
+    ["a configuration error", new ApiConfigError("NEXT_PUBLIC_API_URL is not set")],
+    ["an unexpected error", new TypeError("boom")],
+  ] as const) {
+    it(`${label} keeps the user signed in and rejects with the error`, async () => {
+      const store = await signedIn();
+      const before = store.getSnapshot();
+      let notifications = 0;
+      store.subscribe(() => notifications++);
+      await assert.rejects(store.logout(async () => Promise.reject(failure)), (error) => error === failure);
+      assert.equal(store.getSnapshot(), before);
+      assert.equal(notifications, 0);
+    });
+  }
+
+  it("can be retried after a failure", async () => {
+    const store = await signedIn();
+    const { send, sent } = manualLogout();
+    const first = store.logout(send);
+    sent[0].reject(httpError(500));
+    await assert.rejects(first);
+    assert.equal(store.getSnapshot().status, "authenticated");
+    const second = store.logout(send);
+    assert.equal(sent.length, 2);
+    sent[1].resolve();
+    await second;
+    assert.equal(store.getSnapshot().status, "unauthenticated");
+  });
+
+  it("simultaneous calls share one request", async () => {
+    const store = await signedIn();
+    const { send, sent } = manualLogout();
+    const calls = [store.logout(send), store.logout(send), store.logout(send)];
+    assert.equal(sent.length, 1);
+    sent[0].resolve();
+    await Promise.all(calls);
+    assert.equal(store.getSnapshot().status, "unauthenticated");
+  });
+
+  it("simultaneous calls all see the same failure", async () => {
+    const store = await signedIn();
+    const { send, sent } = manualLogout();
+    const calls = [store.logout(send), store.logout(send)];
+    sent[0].reject(httpError(503));
+    for (const call of calls) await assert.rejects(call);
+    assert.equal(sent.length, 1);
+  });
+
+  it("stays authenticated while the request is pending", async () => {
+    const store = await signedIn();
+    const { send, sent } = manualLogout();
+    const pending = store.logout(send);
+    await settle();
+    assert.equal(store.getSnapshot().status, "authenticated");
+    sent[0].resolve();
+    await pending;
+  });
+
+  it("a session check from before the logout cannot sign the user back in", async () => {
+    const { fetchUser, calls } = manualFetcher();
+    const store = createAuthStore(fetchUser);
+    store.start();
+    await settle();
+    calls[0].resolve(USER);
+    await settle();
+    const check = store.refresh(); // still running when the logout succeeds
+    await store.logout(async () => undefined);
+    assert.equal(calls[1].signal.aborted, true);
+    calls[1].resolve(USER); // its answer arrives late
+    assert.deepEqual(await check, { status: "unauthenticated" });
+    await settle();
+    assert.deepEqual(store.getSnapshot(), { status: "unauthenticated" });
+  });
+
+  it("a later sign-in works normally", async () => {
+    const store = await signedIn(sequence(USER, USER));
+    await store.logout(async () => undefined);
+    assert.equal((await store.refresh()).status, "authenticated");
+  });
+
+  it("a request that throws synchronously does not block later attempts", async () => {
+    const store = await signedIn();
+    await assert.rejects(
+      store.logout(() => {
+        throw new TypeError("sync");
+      }),
+    );
+    await store.logout(async () => undefined);
+    assert.equal(store.getSnapshot().status, "unauthenticated");
   });
 });
