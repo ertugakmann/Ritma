@@ -230,10 +230,13 @@ def test_list_can_be_empty() -> None:
 
 
 def test_detail_returns_exactly_the_public_fields() -> None:
+    # Since Phase 4.3 the detail includes the weekly schedule (empty here); see
+    # test_programme_detail_unit.py for the full schedule.
     response = request(make_client(FakeSession(found=programme(status="active"))), "GET", "/programmes/5")
     assert response.status_code == 200
     assert response.json() == {"id": 5, "name": "PPL", "status": "active",
-                               "created_at": "2026-12-08T09:00:00Z", "updated_at": "2026-12-08T09:00:00Z"}
+                               "created_at": "2026-12-08T09:00:00Z", "updated_at": "2026-12-08T09:00:00Z",
+                               "days": []}
 
 
 # --- update ------------------------------------------------------------------------------------------
