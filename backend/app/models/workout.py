@@ -61,6 +61,9 @@ class WorkoutSession(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     # Snapshot of the programme day's name when the session started; NULL for a manual session.
     title: Mapped[str | None] = mapped_column(String(100))
+    # Started from a programme day. Unlike programme_day_id this survives deleting the plan, so
+    # streaks can still count the session.
+    is_planned: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
 
     exercises: Mapped[list["WorkoutSessionExercise"]] = relationship(
         back_populates="workout_session",

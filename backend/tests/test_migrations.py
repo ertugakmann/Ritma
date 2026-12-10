@@ -22,6 +22,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 EXPECTED_TABLES = {
     "users", "auth_sessions", "programmes", "programme_days", "exercises",
     "programme_exercises", "workout_sessions", "workout_session_exercises", "workout_sets",
+    "schedule_history",
 }
 
 
@@ -66,7 +67,7 @@ def tables(db: str) -> set[str]:
     return {r[0] for r in rows} - {"alembic_version"}
 
 
-HEAD = "0002"
+HEAD = "0004"
 
 
 def execute(db: str, sql: str, **params: object) -> None:
@@ -102,12 +103,24 @@ def test_upgrade_downgrade_upgrade(temp_db: str) -> None:
     alembic(temp_db, "upgrade", "0001")
     schema_0001 = schema(temp_db)
 
+    alembic(temp_db, "upgrade", "0002")
+    schema_0002 = schema(temp_db)
+
+    alembic(temp_db, "upgrade", "0003")
+    schema_0003 = schema(temp_db)
+
     alembic(temp_db, "upgrade", "head")
     assert tables(temp_db) == EXPECTED_TABLES
     assert f"{HEAD} (head)" in alembic(temp_db, "current")
-    assert schema(temp_db) != schema_0001
+    assert schema(temp_db) not in (schema_0001, schema_0002, schema_0003)
 
-    alembic(temp_db, "downgrade", "-1")  # back to exactly the 0001 schema, nothing left over
+    alembic(temp_db, "downgrade", "-1")  # back to exactly the 0003 schema, nothing left over
+    assert "0003" in alembic(temp_db, "current")
+    assert schema(temp_db) == schema_0003
+    alembic(temp_db, "downgrade", "-1")  # then 0002
+    assert "0002" in alembic(temp_db, "current")
+    assert schema(temp_db) == schema_0002
+    alembic(temp_db, "downgrade", "-1")  # and then to exactly the 0001 schema
     assert "0001" in alembic(temp_db, "current")
     assert schema(temp_db) == schema_0001
 
@@ -212,6 +225,79 @@ def test_0002_constraints_and_defaults_behave_in_the_migrated_schema(temp_db: st
     assert violated_constraint(temp_db, "INSERT INTO workout_sessions (user_id, status) VALUES (2, 'in_progress')") is None
     execute(temp_db, f"UPDATE workout_sessions SET status = 'completed', completed_at = now() WHERE id = {session}")
     assert violated_constraint(temp_db, "INSERT INTO workout_sessions (user_id, status) VALUES (1, 'in_progress')") is None
+
+
+def test_0003_adds_only_the_approved_schema(temp_db: str) -> None:
+    alembic(temp_db, "upgrade", "0002")
+    before = schema(temp_db)
+    alembic(temp_db, "upgrade", "0003")
+    after = schema(temp_db)
+    removed = {kind: sorted(set(map(tuple, before[kind])) - set(map(tuple, after[kind]))) for kind in after}
+    assert removed == {"columns": [], "constraints": [], "indexes": []}
+    added = {kind: sorted(set(map(tuple, after[kind])) - set(map(tuple, before[kind]))) for kind in after}
+    assert [(t, c) for t, c, *_ in added["columns"] if t == "workout_sessions"] == [("workout_sessions", "is_planned")]
+    assert {t for t, *_ in added["columns"]} == {"workout_sessions", "schedule_history"}
+    assert sorted(n for t, n, _ in added["constraints"] if t == "schedule_history") == [
+        "ck_schedule_history_weekdays", "schedule_history_pkey", "schedule_history_user_id_fkey",
+        "uq_schedule_history_user_effective"]
+
+
+def test_0003_migrates_existing_data(temp_db: str) -> None:
+    alembic(temp_db, "upgrade", "0002")
+    execute(temp_db, "INSERT INTO users (id, email, password_hash, timezone) VALUES "
+                     "(1, 'a@example.com', 'h', 'Pacific/Auckland'), (2, 'b@example.com', 'h', 'UTC'), "
+                     "(3, 'c@example.com', 'h', 'UTC'), (4, 'd@example.com', 'h', 'UTC')")
+    execute(temp_db, "INSERT INTO programmes (id, user_id, name, status) VALUES "
+                     "(1, 1, 'Active', 'active'), (2, 2, 'Draft', 'draft'), (3, 3, 'Old', 'archived'), (4, 4, 'Empty', 'active')")
+    execute(temp_db, "INSERT INTO programme_days (id, programme_id, day_of_week, name) VALUES "
+                     "(1, 1, 4, 'Fri'), (2, 1, 0, 'Mon'), (3, 2, 1, 'Tue'), (4, 3, 2, 'Wed')")
+    execute(temp_db, "INSERT INTO workout_sessions (id, user_id, programme_day_id, status, completed_at) VALUES "
+                     "(1, 1, 1, 'completed', now()), (2, 1, NULL, 'completed', now()), (3, 3, NULL, 'completed', now())")
+    alembic(temp_db, "upgrade", "head")
+    assert query(temp_db, "SELECT id, is_planned FROM workout_sessions ORDER BY id") == [(1, True), (2, False), (3, False)]
+    # Only users with an active programme get a row: weekdays sorted, effective from today in their timezone.
+    rows = query(temp_db, "SELECT h.user_id, h.weekdays, h.effective_from = (now() AT TIME ZONE u.timezone)::date "
+                          "FROM schedule_history h JOIN users u ON u.id = h.user_id ORDER BY h.user_id")
+    assert rows == [(1, [0, 4], True), (4, [], True)]
+
+
+def test_0003_constraints(temp_db: str) -> None:
+    alembic(temp_db, "upgrade", "0003")
+    execute(temp_db, "INSERT INTO users (id, email, password_hash, timezone) VALUES (1, 'a@example.com', 'h', 'UTC')")
+    insert = "INSERT INTO schedule_history (user_id, effective_from, weekdays) VALUES (1, '2026-12-01', '{{{}}}')"
+    assert violated_constraint(temp_db, insert.format("0,6")) is None
+    assert violated_constraint(temp_db, insert.format("1")) == "uq_schedule_history_user_effective"  # replaced in 0004
+    for weekdays in ("7", "-1", "0,7"):
+        assert violated_constraint(temp_db, insert.format(weekdays).replace("2026-12-01", "2026-12-02")) == \
+            "ck_schedule_history_weekdays", weekdays
+    assert violated_constraint(temp_db, insert.format("").replace("2026-12-01", "2026-12-03")) is None  # no plan
+    execute(temp_db, "DELETE FROM users WHERE id = 1")
+    assert query(temp_db, "SELECT count(*) FROM schedule_history") == [(0,)]  # cascades with the user
+
+
+def test_0004_allows_several_rows_per_date_and_keeps_existing_ones(temp_db: str) -> None:
+    alembic(temp_db, "upgrade", "0003")
+    execute(temp_db, "INSERT INTO users (id, email, password_hash, timezone) VALUES "
+                     "(1, 'a@example.com', 'h', 'UTC'), (2, 'b@example.com', 'h', 'UTC')")
+    execute(temp_db, "INSERT INTO schedule_history (user_id, effective_from, weekdays) VALUES "
+                     "(1, '2026-12-01', '{0,2}'), (2, '2026-12-01', '{}')")
+    alembic(temp_db, "upgrade", "0004")
+    assert query(temp_db, "SELECT user_id, effective_from::text, weekdays FROM schedule_history ORDER BY user_id") == [
+        (1, "2026-12-01", [0, 2]), (2, "2026-12-01", [])]  # existing data untouched
+    indexes = dict(query(temp_db, "SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'schedule_history'"))
+    assert "uq_schedule_history_user_effective" not in indexes
+    assert indexes["ix_schedule_history_user_effective"] == (
+        "CREATE INDEX ix_schedule_history_user_effective ON public.schedule_history "
+        "USING btree (user_id, effective_from, id)")
+    insert = "INSERT INTO schedule_history (user_id, effective_from, weekdays) VALUES (1, '2026-12-01', '{{{}}}')"
+    assert violated_constraint(temp_db, insert.format("4")) is None   # the same date again
+    assert violated_constraint(temp_db, insert.format("")) is None
+    assert violated_constraint(temp_db, insert.format("9")) == "ck_schedule_history_weekdays"  # still validated
+
+    alembic(temp_db, "downgrade", "0003")  # keeps the last row per user and date, then the constraint returns
+    assert query(temp_db, "SELECT user_id, effective_from::text, weekdays FROM schedule_history ORDER BY user_id") == [
+        (1, "2026-12-01", []), (2, "2026-12-01", [])]
+    assert violated_constraint(temp_db, insert.format("1")) == "uq_schedule_history_user_effective"
 
 
 def test_partial_indexes_created_with_where_clauses(temp_db: str) -> None:

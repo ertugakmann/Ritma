@@ -1,5 +1,7 @@
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
+from datetime import datetime
 from typing import Annotated
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Path, status
 from fastapi.exceptions import RequestValidationError
@@ -8,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.api.deps import CurrentUser, DbSession
-from app.models import Exercise, Programme, ProgrammeDay, ProgrammeExercise, User
+from app.models import Exercise, Programme, ProgrammeDay, ProgrammeExercise, ScheduleHistory, User
 from app.schemas.programme import (
     ProgrammeCreate,
     ProgrammeDetailResponse,
@@ -26,6 +28,15 @@ ProgrammeId = Annotated[int, Path(gt=0, le=MAX_ID)]
 ONE_ACTIVE_INDEX = "uq_programmes_one_active_per_user"
 UNIQUE_VIOLATION = "23505"  # SQLSTATE
 ANOTHER_ACTIVE = "Another programme is already active"
+
+
+def _record_active_schedule(db: Session, user: User, weekdays: Collection[int]) -> None:
+    """Append the user's planned weekdays, effective today in their timezone, for streaks. Called
+    inside the request's transaction, with the programme row locked, whenever the active schedule
+    changes. Rows are never replaced: several changes on one day are all kept, in order, so a later
+    change cannot erase what was planned earlier that day. No weekdays = no active plan."""
+    today = datetime.now(ZoneInfo(user.timezone)).date()
+    db.add(ScheduleHistory(user_id=user.id, effective_from=today, weekdays=sorted(weekdays)))
 
 
 def _get_owned(
@@ -149,6 +160,8 @@ def activate_programme(programme_id: ProgrammeId, user: CurrentUser, db: DbSessi
         if _is_second_active_programme(exc):
             raise HTTPException(status.HTTP_409_CONFLICT, ANOTHER_ACTIVE) from None
         raise  # anything else is unexpected: a generic 500, nothing leaked
+    weekdays = db.scalars(select(ProgrammeDay.day_of_week).where(ProgrammeDay.programme_id == programme.id)).all()
+    _record_active_schedule(db, user, weekdays)
     db.refresh(programme)  # updated_at, read while the row lock is held
     db.commit()
     return programme
@@ -163,6 +176,7 @@ def archive_programme(programme_id: ProgrammeId, user: CurrentUser, db: DbSessio
     if programme.status == "draft":
         raise HTTPException(status.HTTP_409_CONFLICT, "Only an active programme can be archived")
     programme.status = "archived"
+    _record_active_schedule(db, user, [])
     db.flush()
     db.refresh(programme)  # updated_at, read while the row lock is held
     db.commit()
@@ -245,6 +259,8 @@ def replace_schedule(
     # transaction start, which (authentication runs first) can precede the wait for the row
     # lock, so a save that commits last could otherwise record an older time.
     programme.updated_at = func.clock_timestamp()
+    if programme.status == "active":
+        _record_active_schedule(db, user, submitted)
     db.flush()
     # Read back what the database now holds (ids, ordering, nested exercises, updated_at)
     # while the row lock is still held; populate_existing replaces the in-memory collections.

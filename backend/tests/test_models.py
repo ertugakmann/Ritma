@@ -14,6 +14,7 @@ def test_all_tables_registered() -> None:
     assert set(TABLES) == {
         "users", "auth_sessions", "programmes", "programme_days", "exercises",
         "programme_exercises", "workout_sessions", "workout_session_exercises", "workout_sets",
+        "schedule_history",
     }
 
 

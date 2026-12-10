@@ -182,6 +182,7 @@ def start_session(body: SessionCreate, user: CurrentUser, db: DbSession) -> Work
         day, planned = _planned_day(db, user, body.programme_day_id)
         session.programme_id = day.programme_id
         session.programme_day_id = day.id
+        session.is_planned = True
         session.title = day.name
         session.exercises = [
             WorkoutSessionExercise(

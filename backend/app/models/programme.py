@@ -1,8 +1,10 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    ARRAY,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -135,3 +137,23 @@ class ProgrammeExercise(Base):
 
     programme_day: Mapped[ProgrammeDay] = relationship(back_populates="exercises")
     exercise: Mapped[Exercise] = relationship()
+
+
+class ScheduleHistory(Base):
+    """The weekdays the user planned to train, from `effective_from` (a local date) until the next
+    row. A row is appended whenever the active schedule changes (programme activated or archived,
+    or its schedule saved), never overwritten: a date can have several rows, applied in id order,
+    so streaks can judge a date by every schedule that applied to it. Empty `weekdays` means no
+    active plan. Nothing before the first row is known."""
+
+    __tablename__ = "schedule_history"
+    __table_args__ = (
+        CheckConstraint("weekdays <@ ARRAY[0,1,2,3,4,5,6]::smallint[]", name="ck_schedule_history_weekdays"),
+        Index("ix_schedule_history_user_effective", "user_id", "effective_from", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    effective_from: Mapped[date] = mapped_column(Date)  # in the user's timezone
+    weekdays: Mapped[list[int]] = mapped_column(ARRAY(SmallInteger))  # 0 = Monday ... 6 = Sunday
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

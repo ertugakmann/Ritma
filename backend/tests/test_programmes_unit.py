@@ -39,6 +39,9 @@ class FakeSession:
         self.statements.append(statement)
         return SimpleNamespace(all=lambda: self.rows)
 
+    def execute(self, statement) -> None:  # the schedule-history upsert
+        self.statements.append(statement)
+
     def add(self, obj) -> None:
         self.added.append(obj)
 
