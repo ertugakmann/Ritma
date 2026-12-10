@@ -186,3 +186,116 @@ def test_completed_session_requires_completed_at(db: Session) -> None:
     db.add(WorkoutSession(user_id=user.id, status="completed"))
     with pytest.raises(IntegrityError):
         db.flush()
+
+
+# --- Phase 4.4: one active workout session per user (uq_workout_sessions_one_active_per_user) ----------
+
+def finished(user_id: int) -> WorkoutSession:
+    started = datetime.now(UTC) - timedelta(hours=2)
+    return WorkoutSession(user_id=user_id, status="completed", started_at=started, completed_at=started + timedelta(hours=1))
+
+
+def test_second_in_progress_session_for_a_user_is_rejected(db: Session) -> None:
+    user = make_user(db)
+    db.add(WorkoutSession(user_id=user.id))
+    db.flush()
+    db.add(WorkoutSession(user_id=user.id))  # status defaults to in_progress
+    with pytest.raises(IntegrityError) as exc:
+        db.flush()
+    assert exc.value.orig.sqlstate == "23505"
+    assert exc.value.orig.diag.constraint_name == "uq_workout_sessions_one_active_per_user"
+
+
+def test_completed_and_in_progress_sessions_coexist(db: Session) -> None:
+    user = make_user(db)
+    db.add_all([finished(user.id), WorkoutSession(user_id=user.id)])
+    db.flush()
+    assert db.scalar(select(func.count()).where(WorkoutSession.user_id == user.id)) == 2
+
+
+def test_many_completed_and_abandoned_sessions_coexist(db: Session) -> None:
+    user = make_user(db)
+    db.add_all([finished(user.id), finished(user.id), finished(user.id),
+                WorkoutSession(user_id=user.id, status="abandoned")])
+    db.flush()
+    assert db.scalar(select(func.count()).where(WorkoutSession.user_id == user.id)) == 4
+
+
+def test_different_users_may_each_have_an_active_session(db: Session) -> None:
+    u1, u2 = make_user(db, "a@example.com"), make_user(db, "b@example.com")
+    db.add_all([WorkoutSession(user_id=u1.id), WorkoutSession(user_id=u2.id)])
+    db.flush()
+    assert db.scalar(select(func.count()).where(WorkoutSession.status == "in_progress")) == 2
+
+
+def test_ending_the_active_session_frees_the_slot(db: Session) -> None:
+    user = make_user(db)
+    active = WorkoutSession(user_id=user.id)
+    db.add(active)
+    db.flush()
+    active.status, active.completed_at = "completed", datetime.now(UTC) + timedelta(minutes=1)
+    db.flush()
+    db.add(WorkoutSession(user_id=user.id))  # a new active session is allowed again
+    db.flush()
+
+
+# --- Phase 4.4: title, completed and target snapshots ------------------------------------------------
+
+def session_exercise(db: Session, **values) -> WorkoutSessionExercise:
+    session = WorkoutSession(user_id=make_user(db).id)
+    db.add(session)
+    db.flush()
+    row = WorkoutSessionExercise(workout_session_id=session.id, name_snapshot="Squat", position=0, **values)
+    db.add(row)
+    return row
+
+
+def test_completed_defaults_to_false_in_the_database(db: Session) -> None:
+    from sqlalchemy import insert
+
+    session = WorkoutSession(user_id=make_user(db).id)
+    db.add(session)
+    db.flush()
+    table = WorkoutSessionExercise.__table__
+    completed = db.execute(  # a raw insert without the column: the server default applies
+        insert(table).values(workout_session_id=session.id, name_snapshot="Squat", position=0).returning(table.c.completed)
+    ).scalar_one()
+    assert completed is False
+
+
+def test_title_and_targets_may_be_null_and_store_values(db: Session) -> None:
+    row = session_exercise(db, target_sets=None, target_reps=None, target_weight=None)
+    db.flush()
+    row.workout_session.title = "Push day"
+    row.target_sets, row.target_reps, row.target_weight, row.completed = 5, 5, 62.5, True
+    db.flush()
+    db.expire_all()
+    stored = db.get(WorkoutSessionExercise, row.id)
+    assert (stored.target_sets, stored.target_reps, str(stored.target_weight), stored.completed) == (5, 5, "62.50", True)
+    assert stored.workout_session.title == "Push day"
+
+
+def test_untitled_session_is_stored_as_null(db: Session) -> None:
+    session = WorkoutSession(user_id=make_user(db).id)
+    db.add(session)
+    db.flush()
+    db.expire_all()
+    assert db.get(WorkoutSession, session.id).title is None
+
+
+@pytest.mark.parametrize(("values", "constraint"), [
+    ({"target_sets": 0}, "ck_workout_session_exercises_target_sets"),
+    ({"target_sets": -1}, "ck_workout_session_exercises_target_sets"),
+    ({"target_reps": 0}, "ck_workout_session_exercises_target_reps"),
+    ({"target_weight": -0.01}, "ck_workout_session_exercises_target_weight"),
+])
+def test_invalid_target_snapshots_are_rejected(db: Session, values: dict, constraint: str) -> None:
+    session_exercise(db, **values)
+    with pytest.raises(IntegrityError) as exc:
+        db.flush()
+    assert exc.value.orig.diag.constraint_name == constraint
+
+
+def test_boundary_target_snapshots_are_accepted(db: Session) -> None:
+    session_exercise(db, target_sets=1, target_reps=1, target_weight=0)
+    db.flush()

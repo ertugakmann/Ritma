@@ -2,6 +2,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Date,
     DateTime,
@@ -12,6 +13,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -35,6 +37,13 @@ class WorkoutSession(Base):
             "completed_at IS NULL OR completed_at >= started_at", name="ck_workout_sessions_time_order"
         ),
         Index("ix_workout_sessions_user_scheduled", "user_id", "scheduled_date"),
+        # At most one active session per user, enforced by PostgreSQL itself.
+        Index(
+            "uq_workout_sessions_one_active_per_user",
+            "user_id",
+            unique=True,
+            postgresql_where=text("status = 'in_progress'"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -50,6 +59,8 @@ class WorkoutSession(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(String(20), default="in_progress", server_default="in_progress")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Snapshot of the programme day's name when the session started; NULL for a manual session.
+    title: Mapped[str | None] = mapped_column(String(100))
 
     exercises: Mapped[list["WorkoutSessionExercise"]] = relationship(
         back_populates="workout_session",
@@ -59,10 +70,29 @@ class WorkoutSession(Base):
     )
 
 
+# History is listed newest first: started_at DESC, id DESC (the id breaks equal timestamps).
+Index(
+    "ix_workout_sessions_user_started_id",
+    WorkoutSession.user_id,
+    WorkoutSession.started_at.desc(),
+    WorkoutSession.id.desc(),
+)
+
+
 class WorkoutSessionExercise(Base):
     __tablename__ = "workout_session_exercises"
     __table_args__ = (
         CheckConstraint("position >= 0", name="ck_workout_session_exercises_position"),
+        # Planned targets copied from the programme day, so the plan stays visible after it changes.
+        CheckConstraint(
+            "target_sets IS NULL OR target_sets > 0", name="ck_workout_session_exercises_target_sets"
+        ),
+        CheckConstraint(
+            "target_reps IS NULL OR target_reps > 0", name="ck_workout_session_exercises_target_reps"
+        ),
+        CheckConstraint(
+            "target_weight IS NULL OR target_weight >= 0", name="ck_workout_session_exercises_target_weight"
+        ),
         Index("ix_workout_session_exercises_session_position", "workout_session_id", "position"),
     )
 
@@ -74,6 +104,12 @@ class WorkoutSessionExercise(Base):
     )
     name_snapshot: Mapped[str] = mapped_column(String(100))
     position: Mapped[int] = mapped_column(SmallInteger)
+    # Marked done by the user. Not a timer, and independent of whether sets were logged.
+    completed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    # Snapshots of the planned targets (not links to programme_exercises); NULL when not planned.
+    target_sets: Mapped[int | None] = mapped_column(SmallInteger)
+    target_reps: Mapped[int | None] = mapped_column(SmallInteger)
+    target_weight: Mapped[Decimal | None] = mapped_column(Numeric(7, 2))  # kg
 
     workout_session: Mapped[WorkoutSession] = relationship(back_populates="exercises")
     sets: Mapped[list["WorkoutSet"]] = relationship(

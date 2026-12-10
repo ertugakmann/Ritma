@@ -9,7 +9,7 @@ from app.api.errors import UnhandledErrorMiddleware, password_busy_handler, vali
 from app.api.origin import OriginCheckMiddleware
 from app.api.rate_limit import rate_limit_handler
 from app.api.session_cookie import SessionCookieMiddleware
-from app.api.routes import auth, exercises, health, programmes
+from app.api.routes import auth, exercises, health, programmes, workout_sessions
 from app.core.config import get_settings
 from app.core.rate_limit import RateLimitExceeded, create_auth_rate_limiter
 from app.core.security import PasswordHashingBusyError, warm_up_dummy_hash
@@ -50,6 +50,7 @@ def create_app() -> FastAPI:
     app.include_router(auth.router)
     app.include_router(exercises.router)
     app.include_router(programmes.router)
+    app.include_router(workout_sessions.router)
     return app
 
 

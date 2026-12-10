@@ -80,6 +80,52 @@ def test_email_unique_index_is_case_insensitive() -> None:
     assert "lower(email)" in index_ddl("users", "uq_users_email_lower")
 
 
+# --- Phase 4.4: workout session tracking (migration 0002) --------------------------------------------
+
+def test_one_active_workout_session_partial_unique_index() -> None:
+    ddl = index_ddl("workout_sessions", "uq_workout_sessions_one_active_per_user")
+    assert ddl.strip() == (
+        "CREATE UNIQUE INDEX uq_workout_sessions_one_active_per_user ON workout_sessions (user_id) "
+        "WHERE status = 'in_progress'"
+    )
+
+
+def test_session_history_index_orders_newest_first() -> None:
+    ddl = index_ddl("workout_sessions", "ix_workout_sessions_user_started_id")
+    assert ddl.strip() == (
+        "CREATE INDEX ix_workout_sessions_user_started_id ON workout_sessions (user_id, started_at DESC, id DESC)"
+    )
+
+
+def test_session_title_is_an_optional_snapshot() -> None:
+    title = TABLES["workout_sessions"].c.title
+    assert title.nullable and title.type.length == 100 and title.server_default is None and title.default is None
+
+
+def test_session_exercise_completed_flag() -> None:
+    completed = TABLES["workout_session_exercises"].c.completed
+    assert type(completed.type).__name__ == "Boolean" and not completed.nullable
+    assert str(completed.server_default.arg) == "false"  # existing rows and raw inserts get false
+    assert completed.default.arg is False
+
+
+def test_session_exercise_target_snapshots_are_optional() -> None:
+    columns = TABLES["workout_session_exercises"].c
+    assert all(columns[name].nullable for name in ("target_sets", "target_reps", "target_weight"))
+    assert type(columns.target_sets.type).__name__ == type(columns.target_reps.type).__name__ == "SmallInteger"
+    assert (columns.target_weight.type.precision, columns.target_weight.type.scale) == (7, 2)
+
+
+def test_session_exercise_target_checks_allow_null() -> None:
+    checks = {c.name: str(c.sqltext) for c in TABLES["workout_session_exercises"].constraints
+              if c.name and c.name.startswith("ck_workout_session_exercises_target")}
+    assert checks == {
+        "ck_workout_session_exercises_target_sets": "target_sets IS NULL OR target_sets > 0",
+        "ck_workout_session_exercises_target_reps": "target_reps IS NULL OR target_reps > 0",
+        "ck_workout_session_exercises_target_weight": "target_weight IS NULL OR target_weight >= 0",
+    }
+
+
 def test_ddl_compiles_for_postgresql() -> None:
     for table in TABLES.values():
         CreateTable(table).compile(dialect=postgresql.dialect())
