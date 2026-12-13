@@ -18,10 +18,8 @@
 import type { MuscleGroup, Weekday } from "@/types/common";
 import type {
   DashboardData,
-  MuscleGroupVolume,
   RecentSession,
   WeekDayStatus,
-  WeeklyFrequencyPoint,
 } from "@/types/dashboard";
 import type { PlannedExercise, ProgrammeDay } from "@/types/programme";
 
@@ -194,40 +192,9 @@ export function buildMockDashboard(now: Date): DashboardData {
       totalVolumeKg: setsOf(workout) * (MOCK_KG_PER_SET[workout.id] ?? 400),
     }));
 
-  // Weekly frequency: oldest → current week.
-  const recentWeeks: WeeklyFrequencyPoint[] = [];
-  for (let w = 5; w >= 0; w--) {
-    const from = weekStart - w * 7 * DAY_MS;
-    const to = from + 7 * DAY_MS;
-    recentWeeks.push({
-      label: w === 0 ? "Now" : `W-${w}`,
-      sessions: completed.filter((e) => e.dayMs >= from && e.dayMs < to).length,
-      isCurrent: w === 0,
-    });
-  }
-
-  // Muscle-group sets over the last 7 days.
-  const volumeByGroup = new Map<MuscleGroup, number>();
-  for (const entry of completed.filter((e) => e.dayMs >= todayMs - 7 * DAY_MS)) {
-    for (const ex of entry.workout.exercises) {
-      volumeByGroup.set(ex.muscleGroup, (volumeByGroup.get(ex.muscleGroup) ?? 0) + ex.plannedSets);
-    }
-  }
-  const muscleVolume: MuscleGroupVolume[] = [...volumeByGroup]
-    .map(([muscleGroup, sets]) => ({ muscleGroup, sets }))
-    .sort((a, b) => b.sets - a.sets);
-
-  const thisWeek = recentWeeks[recentWeeks.length - 1];
-
   return {
     todaysWorkout: plannedByWeekday.get(weekdayOf(todayMs)) ?? null,
     week,
     recentSessions,
-    insights: {
-      plannedSessionsThisWeek: week.filter((d) => d.workoutName !== null).length,
-      completedSessionsThisWeek: thisWeek.sessions,
-      recentWeeks,
-      muscleVolume,
-    },
   };
 }

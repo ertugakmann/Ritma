@@ -1,75 +1,70 @@
+"use client";
+
 import { Card, CardHeader } from "@/components/ui/card";
-import { ProgressBar } from "@/components/ui/progress-bar";
-import { cn } from "@/lib/cn";
-import type { QuickInsights as QuickInsightsData } from "@/types/dashboard";
+import { BarChart } from "@/components/ui/bar-chart";
+import { ErrorState } from "@/components/ui/error-state";
+import { frequencyChartPoints } from "@/lib/analytics/chart-data";
+import { getWorkoutFrequency } from "@/lib/api/analytics";
+import { useApiResource } from "@/lib/api/use-resource";
 
-function WeeklyFrequency({ data }: { data: QuickInsightsData }) {
-  const peak = Math.max(...data.recentWeeks.map((w) => w.sessions), 1);
+const WEEKS_SHOWN = 6;
+
+// Module-level, so the reference never changes and the request is not repeated on re-render.
+// Building the chart data here means a malformed date becomes a normal load error.
+const loadFrequency = async (signal: AbortSignal) => {
+  const { buckets } = await getWorkoutFrequency({ granularity: "week" }, { signal });
+  return frequencyChartPoints(buckets, "week", WEEKS_SHOWN);
+};
+
+/** Keeps the loading, loaded and error states the same height, so the card never jumps. */
+const BODY = "flex min-h-[8.25rem] flex-col justify-center";
+
+function FrequencySkeleton() {
   return (
-    <div>
-      <h3 className="text-xs font-medium text-fg-muted">Training frequency</h3>
-      <p className="mt-1 text-sm">
-        <span className="text-xl font-semibold tabular-nums">
-          {data.completedSessionsThisWeek}
-        </span>{" "}
-        <span className="text-fg-muted">
-          of {data.plannedSessionsThisWeek} sessions this week
-        </span>
+    <div role="status" aria-label="Loading training frequency" className={BODY}>
+      <div className="flex h-7 items-center">
+        <div className="h-5 w-40 animate-pulse-soft rounded-md bg-surface-raised" />
+      </div>
+      <div className="mt-5 flex h-20 items-end gap-2" aria-hidden="true">
+        {[40, 65, 30, 80, 55, 70].map((height, i) => (
+          <div key={i} className="flex-1 animate-pulse-soft rounded-sm bg-surface-raised" style={{ height: `${height}%` }} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function TrainingFrequency() {
+  const resource = useApiResource(loadFrequency);
+
+  if (resource.status === "loading") return <FrequencySkeleton />;
+  if (resource.status === "error") {
+    return (
+      <div className={BODY}>
+        <ErrorState compact title="Could not load training frequency" error={resource.error} onRetry={resource.retry} />
+      </div>
+    );
+  }
+
+  const points = resource.data;
+  const thisWeek = points[points.length - 1]?.value ?? 0;
+  return (
+    <div className={BODY}>
+      <p className="text-sm">
+        <span className="text-xl font-semibold tabular-nums">{thisWeek}</span>{" "}
+        <span className="text-fg-muted">{thisWeek === 1 ? "session" : "sessions"} this week</span>
       </p>
-      <ProgressBar
-        className="mt-2"
-        value={data.completedSessionsThisWeek}
-        max={data.plannedSessionsThisWeek}
-        label="Sessions completed this week"
-      />
-      <ul className="mt-5 flex h-20 items-end gap-2" aria-label="Sessions per week">
-        {data.recentWeeks.map((week) => (
-          <li key={week.label} className="flex h-full flex-1 flex-col items-center justify-end gap-1.5">
-            <span className="text-xs tabular-nums text-fg-muted">{week.sessions}</span>
-            <span
-              className={cn(
-                "w-full rounded-sm",
-                week.isCurrent ? "bg-accent" : "bg-border-strong",
-              )}
-              style={{ height: `${(week.sessions / peak) * 100}%`, minHeight: 4 }}
-            />
-            <span className="text-[10px] text-fg-subtle">{week.label}</span>
-          </li>
-        ))}
-      </ul>
+      <BarChart className="mt-5" points={points} label="Sessions per week" />
     </div>
   );
 }
 
-function MuscleVolume({ data }: { data: QuickInsightsData }) {
-  const peak = Math.max(...data.muscleVolume.map((m) => m.sets), 1);
-  return (
-    <div>
-      <h3 className="text-xs font-medium text-fg-muted">Sets by muscle group · last 7 days</h3>
-      {data.muscleVolume.length === 0 ? (
-        <p className="mt-3 text-sm text-fg-muted">No sets recorded in the last 7 days.</p>
-      ) : null}
-      <ul className="mt-3 flex flex-col gap-3">
-        {data.muscleVolume.map(({ muscleGroup, sets }) => (
-          <li key={muscleGroup} className="grid grid-cols-[4.5rem_1fr_3.5rem] items-center gap-3">
-            <span className="text-sm capitalize">{muscleGroup}</span>
-            <ProgressBar value={sets} max={peak} label={`${muscleGroup} sets this week`} />
-            <span className="text-right text-xs tabular-nums text-fg-muted">{sets} sets</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-export function QuickInsights({ data }: { data: QuickInsightsData }) {
+export function QuickInsights() {
   return (
     <Card aria-labelledby="insights-heading" className="animate-fade-up [animation-delay:180ms]">
       <CardHeader id="insights-heading" title="Quick insights" />
-      <div className="grid gap-6 sm:grid-cols-2 sm:gap-8">
-        <WeeklyFrequency data={data} />
-        <MuscleVolume data={data} />
-      </div>
+      <h3 className="mb-1 text-xs font-medium text-fg-muted">Training frequency</h3>
+      <TrainingFrequency />
     </Card>
   );
 }

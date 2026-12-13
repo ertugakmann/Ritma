@@ -20,14 +20,14 @@ export function ErrorState({ error, onRetry, compact = false, title = "Could not
     return (
       <div
         role="alert"
-        className="grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-0.5 rounded-control border border-dashed border-border px-3.5 py-3 text-left"
+        className="grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-0.5 max-[360px]:gap-x-3 rounded-control border border-dashed border-border px-3.5 py-3 text-left"
       >
         <p className="text-sm font-medium text-fg">{title}</p>
         <p className="text-xs text-fg-muted sm:text-sm">{describeLoadError(error)}</p>
         <button
           type="button"
           onClick={onRetry}
-          className="row-span-2 col-start-2 row-start-1 inline-flex min-h-10 items-center justify-center rounded-control border border-border-strong bg-surface-raised px-4 text-sm font-medium text-fg transition hover:bg-border active:scale-[0.99]"
+          className="row-span-2 col-start-2 row-start-1 inline-flex min-h-10 items-center justify-center rounded-control border border-border-strong bg-surface-raised px-4 max-[360px]:px-3 text-sm font-medium text-fg transition hover:bg-border active:scale-[0.99]"
         >
           Try again
         </button>

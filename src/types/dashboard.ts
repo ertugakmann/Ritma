@@ -1,4 +1,4 @@
-import type { MuscleGroup, Weekday } from "./common";
+import type { Weekday } from "./common";
 import type { ProgrammeDay } from "./programme";
 import type { WorkoutSession } from "./session";
 
@@ -25,27 +25,8 @@ export interface RecentSession {
   totalVolumeKg: number;
 }
 
-export interface MuscleGroupVolume {
-  muscleGroup: MuscleGroup;
-  sets: number;
-}
-
-export interface WeeklyFrequencyPoint {
-  label: string;
-  sessions: number;
-  isCurrent: boolean;
-}
-
-export interface QuickInsights {
-  plannedSessionsThisWeek: number;
-  completedSessionsThisWeek: number;
-  recentWeeks: WeeklyFrequencyPoint[];
-  muscleVolume: MuscleGroupVolume[];
-}
-
 export interface DashboardData {
   todaysWorkout: ProgrammeDay | null;
   week: WeekDaySummary[];
   recentSessions: RecentSession[];
-  insights: QuickInsights;
 }
