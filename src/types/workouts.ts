@@ -1,0 +1,148 @@
+/**
+ * Response shapes of the exercise, programme and workout-session endpoints, copied from the
+ * backend's Pydantic schemas (backend/app/schemas/exercise.py, programme.py and workout.py).
+ * The names are the backend's, so they can be found there. Only reads are modelled so far.
+ *
+ * - Ids are positive integers.
+ * - `day_of_week` is 0-6 with 0 = Monday. A weekday missing from a programme's `days` is a rest day.
+ * - Weights are two-decimal STRINGS such as "62.50" (parse with lib/api/decimal.ts); null = not set.
+ * - Dates are "YYYY-MM-DD" in the user's timezone; datetimes are ISO 8601 with a UTC offset.
+ *
+ * These are separate from the mock-era types in programme.ts and session.ts, which are still
+ * used by the dashboard's sample data.
+ */
+import type { DecimalString, IsoDate } from "./analytics.ts";
+
+/** An ISO 8601 datetime with a timezone designator, e.g. "2026-12-13T09:30:00.123456Z". */
+export type IsoDateTime = string;
+
+// --- exercises (GET /exercises) ---------------------------------------------------------------
+
+export interface ExerciseResponse {
+  id: number;
+  name: string;
+  muscle_group: string | null;
+  equipment: string | null;
+  /** True for the built-in exercises shared by everyone; false for the user's own. */
+  is_shared: boolean;
+}
+
+// --- programmes (GET /programmes, GET /programmes/{id}) ----------------------------------------
+
+export type ProgrammeStatus = "draft" | "active" | "archived";
+
+/** What the list endpoint returns: no schedule. */
+export interface ProgrammeResponse {
+  id: number;
+  name: string;
+  status: ProgrammeStatus;
+  created_at: IsoDateTime;
+  updated_at: IsoDateTime;
+}
+
+export interface PlannedExerciseResponse {
+  id: number;
+  /** Order within the day, assigned by the server. */
+  position: number;
+  exercise: ExerciseResponse;
+  target_sets: number;
+  /** A single number, not a range. */
+  target_reps: number;
+  target_weight: DecimalString | null;
+  rest_seconds: number | null;
+}
+
+export interface ProgrammeDayResponse {
+  id: number;
+  /** 0 = Monday ... 6 = Sunday. */
+  day_of_week: number;
+  name: string;
+  /** In stored (position) order. */
+  exercises: PlannedExerciseResponse[];
+}
+
+/** A programme with its weekly schedule; `days` come in weekday order. */
+export interface ProgrammeDetailResponse extends ProgrammeResponse {
+  days: ProgrammeDayResponse[];
+}
+
+// --- workout sessions (GET /workout-sessions...) -----------------------------------------------
+
+export type SessionStatus = "in_progress" | "completed" | "abandoned";
+
+export interface WorkoutSetResponse {
+  /** 1-based, numbered by the server. */
+  set_number: number;
+  reps: number;
+  weight: DecimalString | null;
+}
+
+export interface SessionExerciseResponse {
+  id: number;
+  position: number;
+  /** Null when the exercise was deleted after the session; `name` is the snapshot taken then. */
+  exercise_id: number | null;
+  name: string;
+  completed: boolean;
+  /** Targets copied from the programme when started from a programme day; otherwise null. */
+  target_sets: number | null;
+  target_reps: number | null;
+  target_weight: DecimalString | null;
+  sets: WorkoutSetResponse[];
+}
+
+/** One session with its exercises and sets (GET /workout-sessions/{id} and /current). */
+export interface WorkoutSessionResponse {
+  id: number;
+  status: SessionStatus;
+  /** The programme day's name when started from one; null for a manual session. */
+  title: string | null;
+  started_at: IsoDateTime;
+  completed_at: IsoDateTime | null;
+  /** The user's calendar date when the session started. */
+  local_date: IsoDate;
+  duration_seconds: number;
+  programme_id: number | null;
+  programme_day_id: number | null;
+  exercises: SessionExerciseResponse[];
+}
+
+/** One row of the history list: counts only, no exercises or sets. */
+export interface WorkoutSessionSummaryResponse {
+  id: number;
+  status: SessionStatus;
+  title: string | null;
+  local_date: IsoDate;
+  started_at: IsoDateTime;
+  completed_at: IsoDateTime | null;
+  duration_seconds: number;
+  exercise_count: number;
+  completed_exercise_count: number;
+  set_count: number;
+}
+
+/** Newest first. Both cursor fields are null on the last page, and set together otherwise. */
+export interface SessionHistoryResponse {
+  items: WorkoutSessionSummaryResponse[];
+  next_before_started_at: IsoDateTime | null;
+  next_before_id: number | null;
+}
+
+// --- query parameters --------------------------------------------------------------------------
+
+export interface ExerciseListParams {
+  /** Case-insensitive "contains" search on the name. Blank means no filter. */
+  q?: string;
+}
+
+/** Where the next history page starts: copy both from the previous page's `next_before_*`. */
+export interface SessionHistoryCursor {
+  startedAt: IsoDateTime;
+  id: number;
+}
+
+export interface SessionHistoryParams {
+  /** 1-100 (backend default 20). */
+  limit?: number;
+  before?: SessionHistoryCursor;
+}
