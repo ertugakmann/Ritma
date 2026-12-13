@@ -20,3 +20,15 @@ export function formatMinutes(minutes: number): string {
 export function formatVolumeKg(kg: number): string {
   return `${new Intl.NumberFormat("en-GB").format(kg)} kg`;
 }
+
+const dateWithYearFormatter = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+/** Like formatCalendarDate, with the year, for dates that may be months or years back. */
+export function formatCalendarDateWithYear(isoDate: string): string {
+  return dateWithYearFormatter.format(new Date(`${isoDate}T00:00:00Z`));
+}

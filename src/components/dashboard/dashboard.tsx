@@ -13,11 +13,11 @@ export function Dashboard({ data }: { data: DashboardData }) {
       <PageHeading title="Today" />
       <p className="-mt-3 mb-5 flex items-start gap-2 text-xs text-fg-subtle">
         <Info className="mt-px size-3.5 shrink-0" aria-hidden="true" />
-        Sample data. Nothing on this page is saved or calculated yet.
+        Your streak and training summary are real. The sections below are still sample data.
       </p>
       <div className="grid gap-4 lg:grid-cols-5 lg:gap-5">
         <div className="lg:col-span-5">
-          <StreakOverview data={data.streak} />
+          <StreakOverview />
         </div>
         <div className="lg:col-span-3">
           <TodaysWorkout workout={data.todaysWorkout} />

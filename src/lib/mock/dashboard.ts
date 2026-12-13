@@ -37,10 +37,6 @@ const WEEKDAY_LABELS: Record<Weekday, string> = {
 };
 
 const HISTORY_WEEKS = 6;
-const CONSISTENCY_WINDOW_WEEKS = 4;
-/** Sessions completed before the generated history window (sample figure). */
-const MOCK_EARLIER_WORKOUTS = 52;
-const MOCK_LONGEST_STREAK = 21;
 
 let nextExerciseId = 0;
 function exercise(
@@ -182,17 +178,6 @@ export function buildMockDashboard(now: Date): DashboardData {
     return { weekday, label: WEEKDAY_LABELS[weekday], workoutName: workout?.name ?? null, status };
   });
 
-  // Streak: completed sessions since the most recent miss.
-  let currentStreak = 0;
-  for (let i = history.length - 1; i >= 0 && history[i].completed; i--) currentStreak++;
-
-  // Consistency over the last N weeks of history.
-  const windowStart = todayMs - CONSISTENCY_WINDOW_WEEKS * 7 * DAY_MS;
-  const windowEntries = history.filter((e) => e.dayMs >= windowStart);
-  const consistencyPercent = Math.round(
-    (windowEntries.filter((e) => e.completed).length / Math.max(windowEntries.length, 1)) * 100,
-  );
-
   // Recent activity: latest four completed sessions.
   const recentSessions: RecentSession[] = completed
     .slice(-4)
@@ -235,13 +220,6 @@ export function buildMockDashboard(now: Date): DashboardData {
   const thisWeek = recentWeeks[recentWeeks.length - 1];
 
   return {
-    streak: {
-      currentStreakSessions: currentStreak,
-      longestStreakSessions: Math.max(MOCK_LONGEST_STREAK, currentStreak),
-      totalCompletedWorkouts: MOCK_EARLIER_WORKOUTS + completed.length,
-      consistencyPercent,
-      consistencyWindowWeeks: CONSISTENCY_WINDOW_WEEKS,
-    },
     todaysWorkout: plannedByWeekday.get(weekdayOf(todayMs)) ?? null,
     week,
     recentSessions,

@@ -4,15 +4,6 @@ import type { WorkoutSession } from "./session";
 
 /** View models consumed by the dashboard. Phase 1 fills them from mock data. */
 
-export interface StreakOverview {
-  currentStreakSessions: number;
-  longestStreakSessions: number;
-  totalCompletedWorkouts: number;
-  /** Share of planned sessions completed over the window, 0–100. */
-  consistencyPercent: number;
-  consistencyWindowWeeks: number;
-}
-
 export type WeekDayStatus =
   | "completed"
   | "today"
@@ -53,7 +44,6 @@ export interface QuickInsights {
 }
 
 export interface DashboardData {
-  streak: StreakOverview;
   todaysWorkout: ProgrammeDay | null;
   week: WeekDaySummary[];
   recentSessions: RecentSession[];
