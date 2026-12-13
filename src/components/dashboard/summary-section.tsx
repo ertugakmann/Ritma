@@ -4,19 +4,12 @@ import { CalendarCheck, Clock, Dumbbell } from "lucide-react";
 import { ErrorState } from "@/components/ui/error-state";
 import { getProgressSummary } from "@/lib/api/analytics";
 import { useApiResource } from "@/lib/api/use-resource";
+import { durationParts } from "@/lib/format";
 import { Stat, StatSkeleton } from "./stat";
 
 const loadSummary = (signal: AbortSignal) => getProgressSummary({ signal });
 
 const GRID = "grid grid-cols-3 gap-3 sm:gap-6";
-
-/** Whole minutes under an hour, otherwise hours with one decimal. null stays "no value". */
-function durationParts(seconds: number | null): { value: string; unit?: string } {
-  if (seconds === null) return { value: "—" };
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return { value: String(minutes), unit: "min" };
-  return { value: (Math.round(seconds / 360) / 10).toString(), unit: "h" };
-}
 
 export function SummarySection() {
   const resource = useApiResource(loadSummary);
