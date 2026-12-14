@@ -151,7 +151,7 @@ def active_programme_setup(status: str = "active") -> dict:
 
 ENDPOINTS = [("POST", "/workout-sessions", {}), ("GET", "/workout-sessions/current", None),
              ("GET", "/workout-sessions", None), ("GET", "/workout-sessions/3", None),
-             ("POST", "/workout-sessions/3/end", None)]
+             ("POST", "/workout-sessions/3/end", None), ("POST", "/workout-sessions/3/abandon", None)]
 
 
 # --- auth, Origin, validation -------------------------------------------------------------------------------
@@ -162,7 +162,8 @@ def test_every_endpoint_requires_a_session(method: str, path: str, body) -> None
     assert response.status_code == 401 and response.json() == {"detail": "Not authenticated"}
 
 
-@pytest.mark.parametrize(("path", "body"), [("/workout-sessions", {}), ("/workout-sessions/3/end", None)])
+@pytest.mark.parametrize(("path", "body"), [("/workout-sessions", {}), ("/workout-sessions/3/end", None),
+                                        ("/workout-sessions/3/abandon", None)])
 def test_unsafe_endpoints_need_an_allowed_origin(path: str, body) -> None:
     db = FakeDb(found=(stored_session(), 60))
     response = client_for(db).post(path, headers={"Origin": "https://evil.example"}, **({"json": body} if body is not None else {}))
@@ -170,7 +171,7 @@ def test_unsafe_endpoints_need_an_allowed_origin(path: str, body) -> None:
 
 
 @pytest.mark.parametrize("session_id", ["0", "-1", "2147483648", "abc", "1.5"])
-@pytest.mark.parametrize(("method", "suffix"), [("GET", ""), ("POST", "/end")])
+@pytest.mark.parametrize(("method", "suffix"), [("GET", ""), ("POST", "/end"), ("POST", "/abandon")])
 def test_invalid_session_ids_are_422_before_any_database_access(session_id: str, method: str, suffix: str) -> None:
     db = FakeDb()
     assert request(db, method, f"/workout-sessions/{session_id}{suffix}").status_code == 422
@@ -217,7 +218,7 @@ def test_detail_maps_the_model_and_never_leaks_the_owner() -> None:
     assert "FOR UPDATE" not in text  # reads take no lock
 
 
-@pytest.mark.parametrize(("method", "suffix"), [("GET", ""), ("POST", "/end")])
+@pytest.mark.parametrize(("method", "suffix"), [("GET", ""), ("POST", "/end"), ("POST", "/abandon")])
 def test_missing_and_foreign_sessions_are_the_same_404(method: str, suffix: str) -> None:
     db = FakeDb(found=None)
     response = request(db, method, f"/workout-sessions/3{suffix}")

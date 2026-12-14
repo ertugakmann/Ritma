@@ -50,6 +50,10 @@ def end(client: TestClient, token: str, session_id: int):
     return call(client, token, "POST", f"/workout-sessions/{session_id}/end")
 
 
+def abandon(client: TestClient, token: str, session_id: int):
+    return call(client, token, "POST", f"/workout-sessions/{session_id}/abandon")
+
+
 def active_programme(client: TestClient, token: str, exercises: dict, *, activate: bool = True) -> tuple[int, int]:
     """A programme whose Monday ("Push day") has two planned exercises; returns (programme, day)."""
     pid = create_programme(client, token, "PPL")
@@ -568,3 +572,223 @@ def test_a_start_waiting_for_a_save_that_removes_the_day_gets_422_not_500(
     assert saved["value"].status_code == 200
     assert started["value"].status_code == 422 and started["value"].json() == UNKNOWN_DAY
     assert count(scoped_engine, WorkoutSession) == 0
+
+
+# --- 9. abandoning (Phase 6.3) ---------------------------------------------------------------------------------------
+
+def test_abandon_marks_the_session_and_keeps_its_entries_and_sets(
+    client: TestClient, db: Session, alice: str, exercises: dict, scoped_engine: Engine
+) -> None:
+    _, day_id = active_programme(client, alice, exercises)
+    session_id = start(client, alice, day_id).json()["id"]
+    first_entry = stored(scoped_engine, session_id)["entries"][0][0]
+    db.add(WorkoutSet(workout_session_exercise_id=first_entry, set_number=1, reps=6, weight=Decimal("80.00")))
+    db.commit()
+    before = stored(scoped_engine, session_id)["entries"]
+
+    response = abandon(client, alice, session_id)
+    assert response.status_code == 200
+    body = response.json()
+    row = stored(scoped_engine, session_id)
+    assert body["status"] == row["status"] == "abandoned"
+    assert row["completed_at"] is not None and row["completed_at"] >= row["started_at"]  # the end time
+    assert datetime.fromisoformat(body["completed_at"]) == row["completed_at"]
+    assert body["duration_seconds"] == int((row["completed_at"] - row["started_at"]).total_seconds())
+    assert row["entries"] == before  # entries untouched (nothing auto-completed or removed)
+    assert body["exercises"][0]["sets"] == [{"set_number": 1, "reps": 6, "weight": "80.00"}]
+    assert count(scoped_engine, WorkoutSet) == 1
+    # It is no longer current, so a new session can start.
+    assert call(client, alice, "GET", "/workout-sessions/current").json() is None
+    assert start(client, alice).status_code == 201
+
+
+def test_repeating_an_abandon_is_a_no_op_that_keeps_the_first_end_time(
+    client: TestClient, alice: str, scoped_engine: Engine
+) -> None:
+    session_id = start(client, alice).json()["id"]
+    first = abandon(client, alice, session_id)
+    again = abandon(client, alice, session_id)
+    assert first.status_code == again.status_code == 200 and again.json() == first.json()
+    assert stored(scoped_engine, session_id)["completed_at"].isoformat().replace("+00:00", "Z") == first.json()["completed_at"]
+
+
+def test_abandoning_a_session_without_a_recorded_end_returns_it_unchanged(
+    client: TestClient, alice: str, scoped_engine: Engine
+) -> None:
+    session_id = start(client, alice).json()["id"]
+    with scoped_engine.begin() as conn:  # an older abandoned row, as the schema allows
+        conn.execute(update(WorkoutSession).where(WorkoutSession.id == session_id).values(status="abandoned"))
+    response = abandon(client, alice, session_id)
+    assert response.status_code == 200 and response.json()["completed_at"] is None
+    assert stored(scoped_engine, session_id)["completed_at"] is None
+
+
+def test_a_completed_session_cannot_be_abandoned(client: TestClient, alice: str, scoped_engine: Engine) -> None:
+    session_id = start(client, alice).json()["id"]
+    ended = end(client, alice, session_id).json()
+    response = abandon(client, alice, session_id)
+    assert response.status_code == 409 and response.json() == {"detail": "A completed session cannot be abandoned."}
+    row = stored(scoped_engine, session_id)
+    assert row["status"] == "completed" and row["completed_at"].isoformat().replace("+00:00", "Z") == ended["completed_at"]
+
+
+def test_abandon_is_per_user_and_missing_is_the_same_404(client: TestClient, alice: str, bob: str, scoped_engine: Engine) -> None:
+    mine, theirs = start(client, alice).json()["id"], start(client, bob).json()["id"]
+    foreign = abandon(client, alice, theirs)
+    missing = abandon(client, alice, 999_999)
+    assert foreign.status_code == missing.status_code == 404 and foreign.json() == missing.json() == NOT_FOUND
+    assert stored(scoped_engine, theirs)["status"] == "in_progress"
+    assert abandon(client, alice, mine).status_code == 200
+    assert stored(scoped_engine, theirs)["status"] == "in_progress"  # still bob's, untouched
+
+
+def test_an_abandoned_session_rejects_further_changes(client: TestClient, alice: str, exercises: dict, scoped_engine: Engine) -> None:
+    session_id = start(client, alice).json()["id"]
+    assert abandon(client, alice, session_id).status_code == 200
+    response = call(client, alice, "POST", f"/workout-sessions/{session_id}/exercises", json={"exercise_id": exercises["shared"]})
+    assert response.status_code == 409
+    assert end(client, alice, session_id).status_code == 409  # existing behaviour: an abandoned session cannot be ended
+
+
+def test_two_abandons_take_turns_and_the_second_keeps_the_first_end_time(
+    client: TestClient, alice: str, gated_app, scoped_engine: Engine
+) -> None:
+    session_id = start(client, alice).json()["id"]
+    gate = Gate(at="commit")
+    first_app = gated_app(gate)
+    first = second = None
+    try:
+        def first_call():
+            with TestClient(first_app, raise_server_exceptions=False) as c:
+                return abandon(c, alice, session_id)
+
+        first, result_a = in_thread(first_call)
+        assert gate.reached.wait(TIMEOUT)
+
+        def second_call():
+            with TestClient(client.app, raise_server_exceptions=False) as c:
+                return abandon(c, alice, session_id)
+
+        second, result_b = in_thread(second_call)
+        assert wait_for_lock_wait(scoped_engine, "SELECT %workout_sessions%FOR UPDATE OF%") == 1, "the second abandon did not wait"
+    finally:
+        gate.release.set()
+        for thread in (first, second):
+            if thread is not None:
+                thread.join(TIMEOUT)
+    a, b = result_a["value"], result_b["value"]
+    assert a.status_code == b.status_code == 200
+    assert a.json()["completed_at"] == b.json()["completed_at"] == stored(scoped_engine, session_id)["completed_at"].isoformat().replace("+00:00", "Z")
+
+
+def test_an_end_and_an_abandon_racing_have_exactly_one_winner(
+    client: TestClient, alice: str, gated_app, scoped_engine: Engine
+) -> None:
+    session_id = start(client, alice).json()["id"]
+    gate = Gate(at="commit")
+    first_app = gated_app(gate)
+    first = second = None
+    try:
+        def ending():
+            with TestClient(first_app, raise_server_exceptions=False) as c:
+                return end(c, alice, session_id)
+
+        first, ended = in_thread(ending)
+        assert gate.reached.wait(TIMEOUT)
+
+        def abandoning():
+            with TestClient(client.app, raise_server_exceptions=False) as c:
+                return abandon(c, alice, session_id)
+
+        second, abandoned = in_thread(abandoning)
+        assert wait_for_lock_wait(scoped_engine, "SELECT %workout_sessions%FOR UPDATE OF%") == 1, "the abandon did not wait"
+    finally:
+        gate.release.set()
+        for thread in (first, second):
+            if thread is not None:
+                thread.join(TIMEOUT)
+    assert ended["value"].status_code == 200
+    assert abandoned["value"].status_code == 409 and abandoned["value"].json() == {"detail": "A completed session cannot be abandoned."}
+    assert stored(scoped_engine, session_id)["status"] == "completed"
+
+
+# --- 10. history filter by status (Phase 6.3) ------------------------------------------------------------------------
+
+def history(client: TestClient, token: str, query: str = ""):
+    return call(client, token, "GET", f"/workout-sessions?{query}")
+
+
+def mixed_history(db: Session, owner: int) -> dict[str, list[int]]:
+    base = datetime(2026, 11, 1, 9, 0, tzinfo=UTC)
+    ids: dict[str, list[int]] = {"completed": [], "abandoned": [], "in_progress": []}
+    for day in range(7):  # completed, completed, abandoned in rotation: 5 completed, 2 abandoned
+        status = "abandoned" if day % 3 == 2 else "completed"
+        ids[status].append(add_history(db, owner, base + timedelta(days=day), status=status,
+                                       minutes=None if status == "abandoned" else 40))
+    ids["in_progress"].append(add_history(db, owner, base + timedelta(days=8), status="in_progress", minutes=None))
+    return ids
+
+
+@pytest.mark.parametrize("status", ["completed", "abandoned", "in_progress"])
+def test_history_can_be_filtered_to_one_status(client: TestClient, db: Session, alice: str, bob: str, status: str) -> None:
+    ids = mixed_history(db, user_id(db, "alice@example.com"))
+    add_history(db, user_id(db, "bob@example.com"), datetime(2026, 11, 3, tzinfo=UTC), status=status,
+                minutes=40 if status == "completed" else None)  # someone else's
+    items = history(client, alice, f"status={status}&limit=100").json()["items"]
+    assert [item["id"] for item in items] == sorted(ids[status], reverse=True)  # newest first, only this status
+    assert {item["status"] for item in items} == {status}
+
+
+def test_without_a_filter_every_status_is_listed_as_before(client: TestClient, db: Session, alice: str) -> None:
+    ids = mixed_history(db, user_id(db, "alice@example.com"))
+    items = history(client, alice, "limit=100").json()["items"]
+    assert sorted(item["id"] for item in items) == sorted(sum(ids.values(), []))
+    assert {item["status"] for item in items} == {"completed", "abandoned", "in_progress"}
+
+
+def test_an_unknown_status_is_422(client: TestClient, alice: str) -> None:
+    for value in ("done", "COMPLETED", "", "completed,abandoned"):
+        assert history(client, alice, f"status={value}").status_code == 422
+
+
+def test_a_status_with_no_sessions_gives_an_empty_page(client: TestClient, alice: str) -> None:
+    assert history(client, alice, "status=completed").json() == {"items": [], "next_before_started_at": None, "next_before_id": None}
+
+
+def test_keyset_pagination_works_with_a_status_filter(client: TestClient, db: Session, alice: str) -> None:
+    ids = mixed_history(db, user_id(db, "alice@example.com"))
+    seen, query = [], "status=completed&limit=2"
+    for _ in range(10):  # bounded
+        page = history(client, alice, query).json()
+        assert all(item["status"] == "completed" for item in page["items"])
+        seen += [item["id"] for item in page["items"]]
+        if page["next_before_id"] is None:
+            break
+        query = (f"status=completed&limit=2&before_started_at={page['next_before_started_at'].replace('+', '%2B')}"
+                 f"&before_id={page['next_before_id']}")
+    assert seen == sorted(ids["completed"], reverse=True)  # all five once, in order, no abandoned ones
+
+
+# --- 11. abandoned sessions never count as completed work ----------------------------------------------------------------
+
+def test_an_abandoned_session_is_not_counted_by_progress_frequency_or_streak(
+    client: TestClient, db: Session, alice: str, exercises: dict, scoped_engine: Engine
+) -> None:
+    _, day_id = active_programme(client, alice, exercises)
+    session_id = start(client, alice, day_id).json()["id"]  # a planned session, so the streak would look at it
+    entry = stored(scoped_engine, session_id)["entries"][0][0]
+    db.add(WorkoutSet(workout_session_exercise_id=entry, set_number=1, reps=6, weight=Decimal("80.00")))
+    db.commit()
+
+    def totals():
+        summary = call(client, alice, "GET", "/progress/summary").json()
+        weeks = call(client, alice, "GET", "/analytics/workout-frequency").json()["buckets"]
+        volume = call(client, alice, "GET", "/analytics/training-volume").json()
+        streak = call(client, alice, "GET", "/analytics/streak").json()
+        return (summary["total_completed_sessions"], sum(b["sessions"] for b in weeks), volume["total_volume_kg"],
+                streak["current_streak"])
+
+    assert totals() == (0, 0, "0.00", 0)  # in progress: not completed yet
+    assert abandon(client, alice, session_id).status_code == 200
+    assert totals() == (0, 0, "0.00", 0)  # abandoned: still nothing completed, volume not counted
+    assert call(client, alice, "GET", "/progress/summary").json()["total_training_seconds"] == 0

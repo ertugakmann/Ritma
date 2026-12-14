@@ -1,4 +1,4 @@
-"""Workout sessions: start, current, history, detail and end (Phase 4.4).
+"""Workout sessions: start, current, history, detail, end and abandon (Phase 4.4, 6.3).
 
 Every query is scoped to the signed-in user. Times come from PostgreSQL (clock_timestamp()),
 never from the application server, and durations are computed by PostgreSQL too.
@@ -33,6 +33,7 @@ from app.schemas.workout import (
     SessionExerciseUpdate,
     SessionHistoryResponse,
     SessionSetsReplace,
+    SessionStatus,
     WorkoutSessionResponse,
     WorkoutSessionSummaryResponse,
 )
@@ -230,9 +231,14 @@ def session_history(
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     before_started_at: Annotated[AwareDatetime | None, Query()] = None,
     before_id: Annotated[int | None, Query(gt=0, le=MAX_ID)] = None,
+    session_status: Annotated[SessionStatus | None, Query(alias="status")] = None,
 ) -> SessionHistoryResponse:
     """Newest first (started_at DESC, id DESC), one page per call. Pass the previous page's
-    next_before_started_at and next_before_id together to get the following page."""
+    next_before_started_at and next_before_id together to get the following page.
+
+    `status` keeps only sessions with that status (in_progress, completed or abandoned); without
+    it every status is listed. The ordering and the cursor are the same either way, so keep
+    passing the same `status` while following next_before_*."""
     if (before_started_at is None) != (before_id is None):
         raise RequestValidationError([
             {"loc": ("query", "before_started_at" if before_started_at is None else "before_id"),
@@ -266,6 +272,8 @@ def session_history(
         completed_count.label("completed_exercise_count"),
         set_count.label("set_count"),
     ).where(WorkoutSession.user_id == user.id)
+    if session_status is not None:
+        statement = statement.where(WorkoutSession.status == session_status)
     if before_started_at is not None:
         statement = statement.where(
             tuple_(WorkoutSession.started_at, WorkoutSession.id) < tuple_(before_started_at, before_id)
@@ -303,6 +311,30 @@ def end_session(session_id: SessionId, user: CurrentUser, db: DbSession) -> Work
         raise HTTPException(status.HTTP_409_CONFLICT, "An abandoned session cannot be ended.")
     session.status = "completed"
     # The time of this write (after the lock), never earlier than the start.
+    session.completed_at = func.greatest(func.clock_timestamp(), WorkoutSession.started_at)
+    db.flush()
+    session, duration = _get_owned(db, user, session.id, refresh=True)
+    db.commit()
+    return _detail(session, duration)
+
+
+@router.post("/{session_id}/abandon", response_model=WorkoutSessionResponse)
+def abandon_session(session_id: SessionId, user: CurrentUser, db: DbSession) -> WorkoutSessionResponse:
+    """in_progress -> abandoned. Abandoning an abandoned session again returns it unchanged
+    (idempotent, like End); a completed session cannot be abandoned (409).
+
+    Same locking as End, so Abandon and End on one session take turns and exactly one wins: the
+    other then sees the new status (End after Abandon is 409, Abandon after End is 409). Entries
+    and sets are kept. completed_at records when it was abandoned (the session's end time, which
+    is what gives it a duration); it is never moved by a repeat request. An abandoned session
+    never counts as a completed workout anywhere.
+    """
+    session, duration = _get_owned(db, user, session_id, lock=True)
+    if session.status == "abandoned":
+        return _detail(session, duration)  # already done: completed_at is never moved
+    if session.status != "in_progress":
+        raise HTTPException(status.HTTP_409_CONFLICT, "A completed session cannot be abandoned.")
+    session.status = "abandoned"
     session.completed_at = func.greatest(func.clock_timestamp(), WorkoutSession.started_at)
     db.flush()
     session, duration = _get_owned(db, user, session.id, refresh=True)
