@@ -146,3 +146,14 @@ export interface SessionHistoryParams {
   limit?: number;
   before?: SessionHistoryCursor;
 }
+
+// --- request bodies for the session mutations ----------------------------------------------------
+// (POST/PATCH/PUT bodies of /workout-sessions; the backend refuses any other field with a 422)
+
+/** One logged set as sent in PUT .../sets. `weight` is a decimal STRING (at most 2 decimals,
+ *  0 to 9999.99) so it is exact, or null for bodyweight / not recorded. `reps` is 0-100 (0 = a
+ *  failed attempt). */
+export interface SessionSetInput {
+  reps: number;
+  weight: DecimalString | null;
+}

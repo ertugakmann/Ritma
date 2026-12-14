@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { SessionHistoryResponse, WorkoutSessionResponse } from "../../types/workouts.ts";
 import { ApiError } from "./client.ts";
-import { getCurrentSession, getSession, getSessionHistory } from "./sessions.ts";
+import {
+  abandonSession, addSessionExercise, endSession, getCurrentSession, getSession, getSessionHistory,
+  removeSessionExercise, replaceExerciseSets, setSessionExerciseCompleted, startSession,
+} from "./sessions.ts";
 import { installApiTestEnv, json, query, stubFetch } from "./test-support.ts";
 
 installApiTestEnv();
@@ -116,5 +119,98 @@ describe("getSessionHistory", () => {
   it("propagates a 422", async () => {
     stubFetch(() => json({ detail: [{ loc: ["query", "limit"], msg: "bad", type: "value_error" }] }, 422));
     await assert.rejects(getSessionHistory(), (e: unknown) => e instanceof ApiError && e.fieldErrors[0]?.field === "limit");
+  });
+});
+
+describe("session mutations", () => {
+  const entry = { id: 5, position: 0, exercise_id: 2, name: "Row", completed: false, target_sets: null, target_reps: null, target_weight: null, sets: [] };
+
+  it("startSession sends {} for a manual session and the day id otherwise", async () => {
+    const manual = stubFetch(() => json(session, 201));
+    assert.deepEqual(await startSession(), session);
+    assert.equal(manual.init().method, "POST");
+    assert.equal(manual.url().pathname, "/workout-sessions");
+    assert.equal(manual.init().body, "{}");
+    const planned = stubFetch(() => json(session, 201));
+    await startSession(10);
+    assert.equal(planned.init().body, JSON.stringify({ programme_day_id: 10 }));
+  });
+
+  it("startSession rejects a bad day id before any request", () => {
+    const { stub } = stubFetch();
+    assert.throws(() => startSession(0), RangeError);
+    assert.throws(() => startSession(1.5), RangeError);
+    assert.equal(stub.mock.callCount(), 0);
+  });
+
+  it("startSession surfaces the 409 for an already-active session", async () => {
+    stubFetch(() => json({ detail: "A workout session is already active." }, 409));
+    await assert.rejects(startSession(10), (e: unknown) => e instanceof ApiError && e.status === 409);
+  });
+
+  it("addSessionExercise posts exercise_id to the session", async () => {
+    const { url, init } = stubFetch(() => json(entry, 201));
+    assert.deepEqual(await addSessionExercise(7, 2), entry);
+    assert.equal(url().pathname, "/workout-sessions/7/exercises");
+    assert.equal(init().method, "POST");
+    assert.equal(init().body, JSON.stringify({ exercise_id: 2 }));
+  });
+
+  it("setSessionExerciseCompleted patches only `completed`", async () => {
+    const { url, init } = stubFetch(() => json({ ...entry, completed: true }));
+    assert.equal((await setSessionExerciseCompleted(7, 5, true)).completed, true);
+    assert.equal(url().pathname, "/workout-sessions/7/exercises/5");
+    assert.equal(init().method, "PATCH");
+    assert.equal(init().body, JSON.stringify({ completed: true }));
+    assert.throws(() => setSessionExerciseCompleted(7, 5, "yes" as unknown as boolean), TypeError);
+  });
+
+  it("replaceExerciseSets puts the whole list, keeping weight strings exactly and null as null", async () => {
+    const { url, init } = stubFetch(() => json(entry));
+    await replaceExerciseSets(7, 5, [{ reps: 8, weight: "62.50" }, { reps: 0, weight: null }, { reps: 12, weight: "0.1" }]);
+    assert.equal(url().pathname, "/workout-sessions/7/exercises/5/sets");
+    assert.equal(init().method, "PUT");
+    assert.equal(init().body, '{"sets":[{"reps":8,"weight":"62.50"},{"reps":0,"weight":null},{"reps":12,"weight":"0.1"}]}');
+  });
+
+  it("replaceExerciseSets sends an empty list to remove every set, and refuses more than 20", async () => {
+    const { init, stub } = stubFetch(() => json(entry));
+    await replaceExerciseSets(7, 5, []);
+    assert.equal(init().body, '{"sets":[]}');
+    const tooMany = Array.from({ length: 21 }, () => ({ reps: 5, weight: null }));
+    assert.throws(() => replaceExerciseSets(7, 5, tooMany), RangeError);
+    assert.equal(stub.mock.callCount(), 1);
+  });
+
+  it("removeSessionExercise sends DELETE and accepts the empty 204", async () => {
+    const { url, init } = stubFetch(() => new Response(null, { status: 204 }));
+    assert.equal(await removeSessionExercise(7, 5), undefined);
+    assert.equal(url().pathname, "/workout-sessions/7/exercises/5");
+    assert.equal(init().method, "DELETE");
+  });
+
+  it("endSession and abandonSession post to their own paths without a body", async () => {
+    const ended = stubFetch(() => json({ ...session, status: "completed" }));
+    assert.equal((await endSession(7)).status, "completed");
+    assert.equal(ended.url().pathname, "/workout-sessions/7/end");
+    assert.equal(ended.init().method, "POST");
+    assert.equal(ended.init().body, undefined);
+    const abandoned = stubFetch(() => json({ ...session, status: "abandoned" }));
+    assert.equal((await abandonSession(7)).status, "abandoned");
+    assert.equal(abandoned.url().pathname, "/workout-sessions/7/abandon");
+    assert.equal(abandoned.init().method, "POST");
+  });
+
+  it("rejects bad ids before any request and propagates 404/409/422", async () => {
+    const { stub } = stubFetch();
+    assert.throws(() => endSession(0), RangeError);
+    assert.throws(() => abandonSession(-1), RangeError);
+    assert.throws(() => addSessionExercise(7, 0), RangeError);
+    assert.throws(() => removeSessionExercise(7, 2_147_483_648), RangeError);
+    assert.equal(stub.mock.callCount(), 0);
+    for (const status of [404, 409, 422]) {
+      stubFetch(() => json({ detail: "x" }, status));
+      await assert.rejects(endSession(7), (e: unknown) => e instanceof ApiError && e.status === status);
+    }
   });
 });

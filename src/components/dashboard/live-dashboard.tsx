@@ -3,13 +3,12 @@
 import { useCallback, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { getWorkoutStreak } from "@/lib/api/analytics";
-import { getProgramme, listProgrammes } from "@/lib/api/programmes";
 import { getCurrentSession, getSessionHistory } from "@/lib/api/sessions";
 import { useApiResource } from "@/lib/api/use-resource";
 import { useAuth } from "@/lib/auth/auth-context";
+import { loadActiveProgramme } from "@/lib/dashboard/load-programme";
 import { collectSessionsSince } from "@/lib/dashboard/overview";
-import type { ActiveProgramme, WeekSessions } from "@/lib/dashboard/overview";
-import { buildWeekSchedule } from "@/lib/programmes/schedule";
+import type { WeekSessions } from "@/lib/dashboard/overview";
 import { currentWeek } from "@/lib/week";
 import type { CurrentWeek } from "@/lib/week";
 import { StreakOverview } from "./streak-overview";
@@ -18,14 +17,6 @@ import { WeeklyOverview } from "./weekly-overview";
 
 // Module-level, so the references never change and the requests are not repeated on re-render.
 const loadStreak = (signal: AbortSignal) => getWorkoutStreak({ signal });
-
-async function loadActiveProgramme(signal: AbortSignal): Promise<ActiveProgramme | null> {
-  const programmes = await listProgrammes({ signal });
-  const active = programmes.find((p) => p.status === "active");
-  if (!active) return null;
-  const detail = await getProgramme(active.id, { signal });
-  return { name: detail.name, rows: buildWeekSchedule(detail.days) }; // malformed data is a normal load error
-}
 
 /**
  * Owns every request the top of the dashboard shares, so each is made once: the streak (also

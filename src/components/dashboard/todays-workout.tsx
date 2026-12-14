@@ -1,6 +1,8 @@
 import { ClipboardList, ListChecks, Moon } from "lucide-react";
 import type { ReactNode } from "react";
+import { ArrowRight } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { ButtonLink } from "@/components/ui/button-link";
 import { Card, CardHeader } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
@@ -74,6 +76,32 @@ function Notes({ view }: { view: TodayView }) {
   );
 }
 
+/**
+ * The way into a workout. A session already running is resumed (the start page also checks, so a
+ * second one is never created); otherwise it leads to the start page, which starts today's day.
+ */
+function WorkoutAction({ view, scheduled }: { view: TodayView | null; scheduled: boolean }) {
+  const running = view !== null && (view.status === "in-progress" || view.otherInProgress !== null);
+  if (running) {
+    return (
+      <ButtonLink href="/workout/active" className="mt-5 w-full sm:w-auto sm:min-w-56">
+        Resume workout
+        <ArrowRight className="size-5" aria-hidden="true" />
+      </ButtonLink>
+    );
+  }
+  return (
+    <ButtonLink
+      href="/workout/start"
+      variant={scheduled ? "primary" : "secondary"}
+      className="mt-5 w-full sm:w-auto sm:min-w-56"
+    >
+      {scheduled ? "Start workout" : "Start an unscheduled workout"}
+      <ArrowRight className="size-5" aria-hidden="true" />
+    </ButtonLink>
+  );
+}
+
 function ExerciseList({ day }: { day: ScheduleDay }) {
   if (day.exercises.length === 0) {
     return <p className="mt-5 text-sm text-fg-subtle">No exercises planned.</p>;
@@ -131,6 +159,7 @@ export function TodaysWorkout({ programme, sessions, week }: TodaysWorkoutProps)
           title="No active programme"
           description="Activate a programme to see what's scheduled for today."
         />
+        <WorkoutAction view={null} scheduled={false} />
       </Shell>
     );
   }
@@ -161,6 +190,7 @@ export function TodaysWorkout({ programme, sessions, week }: TodaysWorkoutProps)
           description={`Nothing is scheduled today in ${programme.data.name}. Recovery is part of the plan.`}
         />
         {sessionsFailed ? retryBanner : <Notes view={view} />}
+        <WorkoutAction view={view} scheduled={false} />
       </Shell>
     );
   }
@@ -176,6 +206,7 @@ export function TodaysWorkout({ programme, sessions, week }: TodaysWorkoutProps)
       </ul>
       <ExerciseList day={day} />
       {sessionsFailed ? retryBanner : <Notes view={view} />}
+      <WorkoutAction view={sessionsFailed ? null : view} scheduled />
     </Shell>
   );
 }
