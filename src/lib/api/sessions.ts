@@ -3,6 +3,7 @@ import type {
   SessionHistoryParams,
   SessionHistoryResponse,
   SessionSetInput,
+  SessionStatus,
   WorkoutSessionResponse,
 } from "../../types/workouts.ts";
 import { apiRequest } from "./client.ts";
@@ -17,6 +18,8 @@ export function getCurrentSession(options: ReadOptions = {}) {
   return get<WorkoutSessionResponse | null>("/workout-sessions/current", {}, options);
 }
 
+const SESSION_STATUSES: readonly SessionStatus[] = ["in_progress", "completed", "abandoned"];
+
 /** GET /workout-sessions/{id}: one session with its exercises and sets. 404 if missing or not the user's. */
 export function getSession(sessionId: number, options: ReadOptions = {}) {
   checkInt("sessionId", sessionId, 1, MAX_ID);
@@ -26,11 +29,15 @@ export function getSession(sessionId: number, options: ReadOptions = {}) {
 /**
  * GET /workout-sessions: sessions of every status, newest first, one page at a time. To get the
  * next page pass `before` built from the previous page's `next_before_started_at` and
- * `next_before_id`; the backend needs both together, which the type enforces.
+ * `next_before_id`; the backend needs both together, which the type enforces. `status` keeps only
+ * sessions with that status (the ordering and cursor are the same); pass the same one on every page.
  */
 export function getSessionHistory(params: SessionHistoryParams = {}, options: ReadOptions = {}) {
   checkInt("limit", params.limit, 1, MAX_LIMIT);
-  const { before } = params;
+  const { before, status } = params;
+  if (status !== undefined && !SESSION_STATUSES.includes(status)) {
+    throw new RangeError(`status must be one of ${SESSION_STATUSES.join(", ")}: ${status}`);
+  }
   if (before) {
     checkInt("before.id", before.id, 1, MAX_ID);
     if (!AWARE_DATETIME.test(before.startedAt)) {
@@ -39,7 +46,7 @@ export function getSessionHistory(params: SessionHistoryParams = {}, options: Re
   }
   return get<SessionHistoryResponse>(
     "/workout-sessions",
-    { limit: params.limit, before_started_at: before?.startedAt, before_id: before?.id },
+    { limit: params.limit, status, before_started_at: before?.startedAt, before_id: before?.id },
     options,
   );
 }

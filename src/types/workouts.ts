@@ -7,9 +7,6 @@
  * - `day_of_week` is 0-6 with 0 = Monday. A weekday missing from a programme's `days` is a rest day.
  * - Weights are two-decimal STRINGS such as "62.50" (parse with lib/api/decimal.ts); null = not set.
  * - Dates are "YYYY-MM-DD" in the user's timezone; datetimes are ISO 8601 with a UTC offset.
- *
- * These are separate from the mock-era types in programme.ts and session.ts, which are still
- * used by the dashboard's sample data.
  */
 import type { DecimalString, IsoDate } from "./analytics.ts";
 
@@ -145,6 +142,8 @@ export interface SessionHistoryParams {
   /** 1-100 (backend default 20). */
   limit?: number;
   before?: SessionHistoryCursor;
+  /** Only sessions with this status. Omit for every status. Keep it the same on every page of one listing. */
+  status?: SessionStatus;
 }
 
 // --- request bodies for the session mutations ----------------------------------------------------

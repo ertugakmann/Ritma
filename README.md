@@ -16,10 +16,7 @@ Personal fitness and workout-consistency tracker. Mobile-first, dark by default,
 ### Notes
 
 - Design tokens live in `src/app/globals.css` (`@theme`).
-- Mock data is isolated in `src/lib/mock/`.
-- Planned training (`types/programme.ts`) and completed training (`types/session.ts`) are deliberately separate.
 - The frontend will talk to the FastAPI backend over REST in a later phase; no API client exists yet. Only FastAPI accesses PostgreSQL.
-- Mock data (`buildMockDashboard`) is generated relative to the current date and is clearly labelled in the UI.
 
 ## Backend (`backend/`)
 

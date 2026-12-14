@@ -214,3 +214,25 @@ describe("session mutations", () => {
     }
   });
 });
+
+describe("getSessionHistory status filter", () => {
+  const page: SessionHistoryResponse = { items: [], next_before_started_at: null, next_before_id: null };
+
+  it("sends status only when given, together with limit and the cursor", async () => {
+    const plain = stubFetch(() => json(page));
+    await getSessionHistory({ limit: 5 });
+    assert.deepEqual(query(plain.url()), { limit: "5" });
+    const filtered = stubFetch(() => json(page));
+    await getSessionHistory({ limit: 5, status: "completed", before: { startedAt: "2026-12-13T09:30:00Z", id: 9 } });
+    assert.deepEqual(query(filtered.url()), { limit: "5", status: "completed", before_started_at: "2026-12-13T09:30:00Z", before_id: "9" });
+  });
+
+  it("accepts every real status and refuses anything else before any request", () => {
+    const { stub } = stubFetch(() => json(page));
+    for (const status of ["in_progress", "completed", "abandoned"] as const) assert.doesNotThrow(() => getSessionHistory({ status }));
+    const calls = stub.mock.callCount();
+    assert.throws(() => getSessionHistory({ status: "done" as never }), RangeError);
+    assert.throws(() => getSessionHistory({ status: "COMPLETED" as never }), RangeError);
+    assert.equal(stub.mock.callCount(), calls);
+  });
+});
