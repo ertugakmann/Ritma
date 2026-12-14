@@ -2,14 +2,10 @@
 
 import { Flame, Trophy } from "lucide-react";
 import { ErrorState } from "@/components/ui/error-state";
-import { getWorkoutStreak } from "@/lib/api/analytics";
-import { useApiResource } from "@/lib/api/use-resource";
+import type { ApiResource } from "@/lib/api/use-resource";
 import { formatCalendarDateWithYear } from "@/lib/format";
 import type { StreakResponse } from "@/types/analytics";
 import { Stat, StatSkeleton } from "./stat";
-
-// Module-level, so the reference never changes and the request is not repeated on re-render.
-const loadStreak = (signal: AbortSignal) => getWorkoutStreak({ signal });
 
 const GRID = "grid grid-cols-2 gap-3 sm:gap-6";
 
@@ -27,9 +23,8 @@ function streakNote(data: StreakResponse): string {
   return `${parts.join(" · ")}.`;
 }
 
-export function StreakSection() {
-  const resource = useApiResource(loadStreak);
-
+/** The streak resource is owned by the dashboard, which shares tracking_since with the week card. */
+export function StreakSection({ resource }: { resource: ApiResource<StreakResponse> }) {
   if (resource.status === "loading") {
     return (
       <div role="status" aria-label="Loading streak">

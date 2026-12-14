@@ -1,26 +1,29 @@
-import { io } from "next/cache";
+"use client";
+
+import { useEffect, useState } from "react";
+import { useAuth } from "@/lib/auth/auth-context";
+import { formatHeaderDate } from "@/lib/header-date";
 
 /**
- * Current date, rendered per request. `await io()` keeps the clock read out of
- * the prerendered shell, so the date is never stale. Render inside <Suspense>.
+ * Today's date in the signed-in user's timezone. The header is only rendered once AuthGuard has
+ * confirmed a session, in the browser, so there is nothing to mismatch with server HTML. The
+ * clock is re-read every minute so the date turns over at the user's midnight. An unknown
+ * timezone shows the placeholder rather than a date in the wrong zone.
  */
-export async function TodayDate() {
-  await io();
-  const now = new Date();
-  const long = now.toLocaleDateString("en-GB", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-  });
-  const short = now.toLocaleDateString("en-GB", {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-  });
+export function TodayDate() {
+  const auth = useAuth();
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const date = auth.status === "authenticated" ? formatHeaderDate(auth.user.timezone, now) : null;
+  if (!date) return <TodayDateFallback />;
   return (
-    <time dateTime={now.toISOString().slice(0, 10)} className="text-sm text-fg-muted">
-      <span className="hidden sm:inline">{long}</span>
-      <span className="sm:hidden">{short}</span>
+    <time dateTime={date.iso} className="text-sm text-fg-muted">
+      <span className="hidden sm:inline">{date.long}</span>
+      <span className="sm:hidden">{date.short}</span>
     </time>
   );
 }

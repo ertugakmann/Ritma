@@ -1,7 +1,6 @@
-import { Suspense } from "react";
 import { AccountMenu } from "./account-menu";
 import { Logo } from "./logo";
-import { TodayDate, TodayDateFallback } from "./today-date";
+import { TodayDate } from "./today-date";
 
 export function Header() {
   return (
@@ -12,9 +11,7 @@ export function Header() {
         </div>
         {/* Right-aligned beside the avatar on mobile, left-aligned on desktop. */}
         <div className="max-lg:ml-auto lg:mr-auto">
-          <Suspense fallback={<TodayDateFallback />}>
-            <TodayDate />
-          </Suspense>
+          <TodayDate />
         </div>
         <AccountMenu />
       </div>

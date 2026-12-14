@@ -1,8 +1,8 @@
 /**
  * MOCK DATA — Phase 1 only.
  *
- * Builds a sample dashboard relative to a given "today" so the sample week,
- * recent activity and header date always agree. Nothing is persisted, and this
+ * Builds the sample recent activity relative to a given "today". Today's workout and the
+ * weekly overview now use real data; only recent activity is still sample data. Nothing is persisted, and this
  * is NOT the streak engine: it generates a small fake history from a fixed
  * weekly plan, then derives every figure from that one history so the numbers
  * are internally coherent. Replace with real API data in a later phase.
@@ -16,23 +16,10 @@
  *    it, a missed session does).
  */
 import type { MuscleGroup, Weekday } from "@/types/common";
-import type {
-  DashboardData,
-  RecentSession,
-  WeekDayStatus,
-} from "@/types/dashboard";
+import type { DashboardData, RecentSession } from "@/types/dashboard";
 import type { PlannedExercise, ProgrammeDay } from "@/types/programme";
 
 const WEEKDAYS: readonly Weekday[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
-const WEEKDAY_LABELS: Record<Weekday, string> = {
-  mon: "Mon",
-  tue: "Tue",
-  wed: "Wed",
-  thu: "Thu",
-  fri: "Fri",
-  sat: "Sat",
-  sun: "Sun",
-};
 
 const HISTORY_WEEKS = 6;
 
@@ -163,19 +150,6 @@ export function buildMockDashboard(now: Date): DashboardData {
   const history = buildHistory(todayMs);
   const completed = history.filter((e) => e.completed);
 
-  // Week (Mon–Sun) containing today.
-  const weekStart = todayMs - WEEKDAYS.indexOf(weekdayOf(todayMs)) * DAY_MS;
-  const week = WEEKDAYS.map((weekday, i) => {
-    const dayMs = weekStart + i * DAY_MS;
-    const workout = plannedByWeekday.get(weekday) ?? null;
-    let status: WeekDayStatus;
-    if (!workout) status = "rest";
-    else if (dayMs === todayMs) status = "today";
-    else if (dayMs > todayMs) status = "upcoming";
-    else status = history.find((e) => e.dayMs === dayMs)?.completed ? "completed" : "missed";
-    return { weekday, label: WEEKDAY_LABELS[weekday], workoutName: workout?.name ?? null, status };
-  });
-
   // Recent activity: latest four completed sessions.
   const recentSessions: RecentSession[] = completed
     .slice(-4)
@@ -193,8 +167,6 @@ export function buildMockDashboard(now: Date): DashboardData {
     }));
 
   return {
-    todaysWorkout: plannedByWeekday.get(weekdayOf(todayMs)) ?? null,
-    week,
     recentSessions,
   };
 }
