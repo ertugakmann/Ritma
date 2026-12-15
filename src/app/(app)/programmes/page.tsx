@@ -7,7 +7,7 @@ export const metadata: Metadata = { title: "Programmes" };
 export default function ProgrammesPage() {
   return (
     <>
-      <PageHeading title="Programmes" description="Your active programme and its weekly schedule." />
+      <PageHeading title="Programmes" description="Create programmes, build their weekly schedules and choose the one you follow." />
       <div className="flex flex-col gap-4 lg:gap-5">
         <ProgrammesView />
       </div>

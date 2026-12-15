@@ -23,7 +23,8 @@ export interface ResourceStore<T> {
   subscribe(listener: () => void): () => void;
   getSnapshot(): ResourceState<T>;
   getServerSnapshot(): ResourceState<T>;
-  /** Called on mount: runs the request unless one is running or has finished. */
+  /** Called on mount: runs the request unless one is running or has finished. After a stop() it
+   *  starts over from `loading`, so a screen that returns to view never shows old data. */
   start(): void;
   /** Called on unmount: cancels the request in flight and ignores its result. */
   stop(): void;
@@ -98,6 +99,9 @@ export function createResourceStore<T>(
     getSnapshot: () => state,
     getServerSnapshot: () => LOADING,
     start() {
+      // The screen came back after stop(): a page the router kept alive while it was hidden (or a
+      // Strict Mode remount) must not show what it loaded before, so it reads again from `loading`.
+      if (stopped && state.status !== "loading") setState(LOADING);
       stopped = false;
       // Strict Mode runs mount -> unmount -> mount: stop() cancelled the first request.
       if (state.status === "loading" && inFlight === null) void run();

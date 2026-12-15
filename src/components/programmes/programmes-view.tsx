@@ -1,21 +1,25 @@
 "use client";
 
-import { ClipboardList, Moon } from "lucide-react";
-import { useCallback } from "react";
+import { ClipboardList, Plus } from "lucide-react";
+import Link from "next/link";
+import { useCallback, useState } from "react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { getProgramme, listProgrammes } from "@/lib/api/programmes";
 import { useApiResource } from "@/lib/api/use-resource";
+import { useRefreshableResource } from "@/lib/api/use-refreshable-resource";
 import { buildWeekSchedule } from "@/lib/programmes/schedule";
-import type { ScheduleDay, ScheduleRow } from "@/lib/programmes/schedule";
-import type { ProgrammeResponse, ProgrammeStatus } from "@/types/workouts";
+import { STATUS_LABEL, blockingActiveProgramme, groupProgrammes } from "@/lib/programmes/status";
+import type { ProgrammeResponse } from "@/types/workouts";
+import { CreateProgrammeForm } from "./create-programme-form";
+import { ProgrammeActions } from "./programme-actions";
+import { ScheduleSkeleton, WeekSchedule } from "./week-schedule";
 
 // Module-level, so the reference never changes and the request is not repeated on re-render.
 const loadProgrammes = (signal: AbortSignal) => listProgrammes({ signal });
-
-const STATUS_LABEL: Record<ProgrammeStatus, string> = { draft: "Draft", active: "Active", archived: "Archived" };
 
 function SkeletonCard({ title, rows, label }: { title: string; rows: number; label: string }) {
   return (
@@ -32,54 +36,14 @@ function SkeletonCard({ title, rows, label }: { title: string; rows: number; lab
   );
 }
 
-function DayExercises({ day }: { day: ScheduleDay }) {
-  return (
-    <div className="min-w-0">
-      <p className="font-medium">{day.name}</p>
-      {day.exercises.length === 0 ? (
-        <p className="mt-1 text-sm text-fg-subtle">No exercises planned.</p>
-      ) : (
-        <ol className="mt-2 divide-y divide-border rounded-control border border-border bg-surface">
-          {day.exercises.map((exercise) => (
-            <li key={exercise.id} className="flex items-baseline justify-between gap-3 px-3.5 py-2.5">
-              <div className="min-w-0">
-                <span className="break-words text-sm">{exercise.name}</span>
-                {exercise.rest ? <span className="block text-xs text-fg-subtle">Rest {exercise.rest}</span> : null}
-              </div>
-              <span className="shrink-0 text-right text-sm tabular-nums text-fg-muted">
-                {exercise.sets}
-                {exercise.weight ? ` · ${exercise.weight}` : ""}
-              </span>
-            </li>
-          ))}
-        </ol>
-      )}
-    </div>
-  );
-}
-
-function WeekSchedule({ rows }: { rows: ScheduleRow[] }) {
-  return (
-    <ul className="divide-y divide-border">
-      {rows.map((row) => (
-        <li key={row.weekday} className="flex flex-col gap-1.5 py-3 first:pt-0 last:pb-0 sm:grid sm:grid-cols-[7rem_1fr] sm:gap-4">
-          <span className="text-sm font-medium text-fg-muted">{row.weekdayName}</span>
-          {row.day ? (
-            <DayExercises day={row.day} />
-          ) : (
-            <p className="flex items-center gap-1.5 text-sm text-fg-subtle">
-              <Moon className="size-4" aria-hidden="true" />
-              Rest day
-            </p>
-          )}
-        </li>
-      ))}
-    </ul>
-  );
+interface ListActions {
+  programmes: readonly ProgrammeResponse[];
+  /** After a confirmed change or a failure that shows the list is out of date. */
+  refresh: () => void;
 }
 
 /** The active programme's schedule: its own request, loading, error and retry. */
-function ActiveProgramme({ programme }: { programme: ProgrammeResponse }) {
+function ActiveProgramme({ programme, programmes, refresh }: { programme: ProgrammeResponse } & ListActions) {
   const { id } = programme;
   // Changes only when the active programme does, so a reload of the list refetches nothing.
   const load = useCallback(
@@ -93,13 +57,7 @@ function ActiveProgramme({ programme }: { programme: ProgrammeResponse }) {
 
   let body;
   if (resource.status === "loading") {
-    body = (
-      <div role="status" aria-label="Loading the weekly schedule" className="flex flex-col gap-3" aria-busy="true">
-        {Array.from({ length: 7 }, (_, i) => (
-          <div key={i} className="h-11 animate-pulse-soft rounded-control bg-surface-raised" aria-hidden="true" />
-        ))}
-      </div>
-    );
+    body = <ScheduleSkeleton label="Loading the weekly schedule" />;
   } else if (resource.status === "error") {
     body = (
       <ErrorState compact title="Could not load the weekly schedule" error={resource.error} onRetry={resource.retry} />
@@ -117,23 +75,59 @@ function ActiveProgramme({ programme }: { programme: ProgrammeResponse }) {
   }
 
   return (
-    <Card aria-labelledby="active-programme-heading" className="animate-fade-up">
-      <CardHeader id="active-programme-heading" title="Active programme" action={<Badge tone="accent">Active</Badge>} />
-      <p className="mb-4 break-words text-xl font-semibold tracking-tight">{programme.name}</p>
+    <Card aria-labelledby={`programme-${id}-heading`} className="animate-fade-up">
+      <CardHeader id={`programme-${id}-heading`} title="Active programme" action={<Badge tone="accent">Active</Badge>} />
+      <Link href={`/programmes/${id}`} className="mb-3 block break-words text-xl font-semibold tracking-tight hover:underline">
+        {programme.name}
+      </Link>
+      <div className="mb-4">
+        <ProgrammeActions
+          programme={programme}
+          blocker={blockingActiveProgramme(programmes, id)}
+          openLink
+          onChanged={refresh}
+          onStale={refresh}
+        />
+      </div>
       {body}
     </Card>
   );
 }
 
-function OtherProgrammes({ programmes }: { programmes: ProgrammeResponse[] }) {
+function ProgrammeRows({
+  id,
+  title,
+  programmes,
+  list,
+  delay,
+}: {
+  id: string;
+  title: string;
+  programmes: ProgrammeResponse[];
+  list: ListActions;
+  delay: string;
+}) {
   return (
-    <Card aria-labelledby="other-programmes-heading" className="animate-fade-up [animation-delay:60ms]">
-      <CardHeader id="other-programmes-heading" title="Other programmes" />
+    <Card aria-labelledby={id} className={`animate-fade-up ${delay}`}>
+      <CardHeader id={id} title={title} />
       <ul className="divide-y divide-border">
         {programmes.map((programme) => (
-          <li key={programme.id} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
-            <span className="min-w-0 break-words text-sm font-medium">{programme.name}</span>
-            <Badge>{STATUS_LABEL[programme.status]}</Badge>
+          <li key={programme.id} className="flex flex-col gap-3 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <Link href={`/programmes/${programme.id}`} className="min-w-0 break-words text-sm font-medium hover:underline">
+                {programme.name}
+              </Link>
+              <span className="shrink-0">
+                <Badge tone={programme.status === "draft" ? "warning" : "neutral"}>{STATUS_LABEL[programme.status]}</Badge>
+              </span>
+            </div>
+            <ProgrammeActions
+              programme={programme}
+              blocker={blockingActiveProgramme(list.programmes, programme.id)}
+              openLink
+              onChanged={list.refresh}
+              onStale={list.refresh}
+            />
           </li>
         ))}
       </ul>
@@ -142,11 +136,15 @@ function OtherProgrammes({ programmes }: { programmes: ProgrammeResponse[] }) {
 }
 
 /**
- * Owns the programme list. The active programme (at most one) fetches its own schedule, so a
- * failed schedule retries on its own; the other programmes are only listed, never fetched.
+ * Owns the programme list and the create form. The active programme (at most one) fetches its own
+ * schedule, so a failed schedule retries on its own; draft and archived programmes are only listed.
+ * After a change the list is re-read quietly, so an open dialog or message is not wiped out.
  */
 export function ProgrammesView() {
-  const list = useApiResource(loadProgrammes);
+  const list = useRefreshableResource(loadProgrammes);
+  const [creating, setCreating] = useState(false);
+  const refreshList = list.refresh;
+  const refresh = useCallback(() => void refreshList(), [refreshList]);
 
   if (list.status === "loading") {
     return <SkeletonCard title="Active programme" rows={4} label="Loading programmes" />;
@@ -159,36 +157,53 @@ export function ProgrammesView() {
       </Card>
     );
   }
-  if (list.data.length === 0) {
-    return (
-      <Card aria-labelledby="no-programmes-heading">
-        <CardHeader id="no-programmes-heading" title="Your programmes" />
-        <EmptyState
-          icon={<ClipboardList className="size-5" aria-hidden="true" />}
-          title="No programmes yet"
-          description="Your programmes and their weekly schedules will appear here."
-        />
-      </Card>
-    );
-  }
 
-  const active = list.data.find((p) => p.status === "active") ?? null;
-  const others = list.data.filter((p) => p !== active);
+  const { active, drafts, archived } = groupProgrammes(list.data);
+  const actions: ListActions = { programmes: list.data, refresh };
   return (
     <>
-      {active ? (
-        <ActiveProgramme programme={active} />
-      ) : (
+      <div className="flex justify-end">
+        <Button className="w-full sm:w-auto" aria-expanded={creating} onClick={() => setCreating(true)} aria-disabled={creating || undefined}>
+          <Plus className="size-4" aria-hidden="true" />
+          Create programme
+        </Button>
+      </div>
+      {creating ? <CreateProgrammeForm onCancel={() => setCreating(false)} onCreated={() => setCreating(false)} /> : null}
+
+      {list.data.length === 0 ? (
+        <Card aria-labelledby="no-programmes-heading">
+          <CardHeader id="no-programmes-heading" title="Your programmes" />
+          <EmptyState
+            icon={<ClipboardList className="size-5" aria-hidden="true" />}
+            title="No programmes yet"
+            description="Create a programme, build its weekly schedule, then activate it to follow it."
+          />
+        </Card>
+      ) : null}
+
+      {list.data.length > 0 && active.length === 0 ? (
         <Card aria-labelledby="no-active-heading">
           <CardHeader id="no-active-heading" title="Active programme" />
           <EmptyState
             icon={<ClipboardList className="size-5" aria-hidden="true" />}
             title="No active programme"
-            description="Activate a programme to see its weekly schedule here."
+            description={
+              drafts.length > 0
+                ? "Activate a draft below to see its weekly schedule here."
+                : "Create a programme and activate it to see its weekly schedule here."
+            }
           />
         </Card>
-      )}
-      {others.length > 0 ? <OtherProgrammes programmes={others} /> : null}
+      ) : null}
+      {active.map((programme) => (
+        <ActiveProgramme key={programme.id} programme={programme} {...actions} />
+      ))}
+      {drafts.length > 0 ? (
+        <ProgrammeRows id="drafts-heading" title="Drafts" programmes={drafts} list={actions} delay="[animation-delay:60ms]" />
+      ) : null}
+      {archived.length > 0 ? (
+        <ProgrammeRows id="archived-heading" title="Archived" programmes={archived} list={actions} delay="[animation-delay:120ms]" />
+      ) : null}
     </>
   );
 }

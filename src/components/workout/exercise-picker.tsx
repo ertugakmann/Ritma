@@ -21,8 +21,11 @@ export function filterExercises(exercises: readonly ExerciseResponse[], query: s
 }
 
 interface ExercisePickerProps {
-  /** Entries already in the workout, by exercise id, to show a hint (adding again is allowed). */
+  /** Entries already there, by exercise id, to show a hint (adding again is allowed). */
   inWorkout: ReadonlyMap<number, number>;
+  /** Heading and hint wording; the defaults are the workout screen's. */
+  title?: string;
+  alreadyLabel?: string;
   busy: boolean;
   /** Whether the picker is showing. It stays mounted once opened, so the list is fetched once. */
   open: boolean;
@@ -32,7 +35,15 @@ interface ExercisePickerProps {
 }
 
 /** Mount it only once it is first opened; it then fetches the exercise list a single time. */
-export function ExercisePicker({ inWorkout, busy, open, onPick, onClose }: ExercisePickerProps) {
+export function ExercisePicker({
+  inWorkout,
+  title = "Add an exercise",
+  alreadyLabel = "already in this workout",
+  busy,
+  open,
+  onPick,
+  onClose,
+}: ExercisePickerProps) {
   const id = useId();
   const resource = useApiResource(loadExercises);
   const [query, setQuery] = useState("");
@@ -57,7 +68,7 @@ export function ExercisePicker({ inWorkout, busy, open, onPick, onClose }: Exerc
     >
       <div className="flex items-center justify-between gap-3">
         <h2 id={`${id}-heading`} className="text-sm font-medium text-fg-muted">
-          Add an exercise
+          {title}
         </h2>
         <Button size="sm" variant="secondary" onClick={onClose}>
           Close
@@ -106,7 +117,7 @@ export function ExercisePicker({ inWorkout, busy, open, onPick, onClose }: Exerc
                       <p className="break-words text-sm">{exercise.name}</p>
                       <p className="text-xs text-fg-subtle">
                         {[exercise.muscle_group, exercise.equipment].filter(Boolean).join(" · ")}
-                        {already > 0 ? `${exercise.muscle_group || exercise.equipment ? " · " : ""}already in this workout` : ""}
+                        {already > 0 ? `${exercise.muscle_group || exercise.equipment ? " · " : ""}${alreadyLabel}` : ""}
                       </p>
                     </div>
                     <Button

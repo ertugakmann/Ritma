@@ -124,6 +124,35 @@ describe("cancellation and stale results", () => {
     assert.equal(load.mock.callCount(), 2);
   });
 
+  it("reads again when the screen comes back after stop(), instead of showing old data", async () => {
+    let calls = 0;
+    const store = createResourceStore(async () => `data ${++calls}`, () => {});
+    store.start();
+    await flush();
+    assert.deepEqual(store.getSnapshot(), { status: "success", data: "data 1" });
+    store.stop(); // hidden by the router, state kept
+    store.start(); // shown again
+    assert.deepEqual(store.getSnapshot(), { status: "loading" });
+    await flush();
+    assert.deepEqual(store.getSnapshot(), { status: "success", data: "data 2" });
+  });
+
+  it("an error is also cleared when the screen comes back", async () => {
+    let fail = true;
+    const store = createResourceStore(async () => {
+      if (fail) throw http(500);
+      return "ok";
+    }, () => {});
+    store.start();
+    await flush();
+    assert.equal(store.getSnapshot().status, "error");
+    store.stop();
+    fail = false;
+    store.start();
+    await flush();
+    assert.deepEqual(store.getSnapshot(), { status: "success", data: "ok" });
+  });
+
   it("an older request cannot overwrite a newer one", async () => {
     const first = deferred<string>();
     const second = deferred<string>();

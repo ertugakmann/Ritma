@@ -1,7 +1,7 @@
 /**
  * Response shapes of the exercise, programme and workout-session endpoints, copied from the
  * backend's Pydantic schemas (backend/app/schemas/exercise.py, programme.py and workout.py).
- * The names are the backend's, so they can be found there. Only reads are modelled so far.
+ * The names are the backend's, so they can be found there.
  *
  * - Ids are positive integers.
  * - `day_of_week` is 0-6 with 0 = Monday. A weekday missing from a programme's `days` is a rest day.
@@ -144,6 +144,37 @@ export interface SessionHistoryParams {
   before?: SessionHistoryCursor;
   /** Only sessions with this status. Omit for every status. Keep it the same on every page of one listing. */
   status?: SessionStatus;
+}
+
+// --- request body of PUT /programmes/{id}/schedule ------------------------------------------------
+// The whole week is replaced at once. The backend refuses any other field (ids, positions, status)
+// with a 422; an exercise's position is its index in `exercises`.
+
+export interface PlannedExerciseInput {
+  /** A shared exercise or one of the user's own. */
+  exercise_id: number;
+  /** Whole number, 1-20. */
+  target_sets: number;
+  /** Whole number, 1-100 (a single target, not a range). */
+  target_reps: number;
+  /** A decimal STRING in kg (at most 2 decimals, 0 to 9999.99) so it is exact, or null for none. */
+  target_weight: DecimalString | null;
+  /** Whole seconds, 0-3600, or null for none. */
+  rest_seconds: number | null;
+}
+
+export interface ProgrammeDayInput {
+  /** 0 = Monday ... 6 = Sunday; each weekday at most once. */
+  day_of_week: number;
+  /** 1-100 characters. */
+  name: string;
+  /** At most 30. */
+  exercises: PlannedExerciseInput[];
+}
+
+/** At most 7 days. A weekday that is left out is a rest day; `{ days: [] }` clears the schedule. */
+export interface ScheduleInput {
+  days: ProgrammeDayInput[];
 }
 
 // --- request bodies for the session mutations ----------------------------------------------------
