@@ -19,6 +19,12 @@ describe("advanceNow", () => {
     assert.equal(advanceNow(evening, aucklandMidnight, "Pacific/Auckland"), aucklandMidnight);
   });
 
+  it("catches up in one step after a page was hidden for several days", () => {
+    const returned = new Date("2026-12-19T08:00:00Z");
+    assert.equal(advanceNow(evening, returned, "UTC"), returned);
+    assert.equal(advanceNow(evening, returned, "Pacific/Auckland"), returned);
+  });
+
   it("handles a year boundary", () => {
     const before = new Date("2026-12-31T23:30:00Z");
     const after = new Date("2027-01-01T00:30:00Z");

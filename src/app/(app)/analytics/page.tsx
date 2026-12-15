@@ -1,8 +1,17 @@
 import type { Metadata } from "next";
-import { ComingSoon } from "@/components/ui/coming-soon";
+import { AnalyticsView } from "@/components/analytics/analytics-view";
+import { PageHeading } from "@/components/ui/page-heading";
 
 export const metadata: Metadata = { title: "Analytics" };
 
 export default function AnalyticsPage() {
-  return <ComingSoon title="Analytics" description="Muscle group volume and training trends are planned for a later release. Your recorded workouts are already counted in Progress." />;
+  return (
+    <>
+      <PageHeading
+        title="Analytics"
+        description="How often you train, for how long and how much, week by week or month by month."
+      />
+      <AnalyticsView />
+    </>
+  );
 }

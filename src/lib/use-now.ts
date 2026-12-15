@@ -26,13 +26,18 @@ export function advanceNow(prev: Date, next: Date, timeZone: string | null): Dat
 }
 
 /**
- * A Date that is replaced when the day changes in the user's timezone (checked once a minute), so
- * "today" and "yesterday" are right at the user's midnight without the page being reloaded.
+ * A Date that is replaced when the day changes in the user's timezone (checked once a minute, and
+ * whenever the page returns to view), so "today" and "yesterday" are right at the user's midnight
+ * without the page being reloaded.
  */
 export function useNow(timeZone: string | null): Date {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    const timer = setInterval(() => setNow((prev) => advanceNow(prev, new Date(), timeZone)), 60_000);
+    const check = () => setNow((prev) => advanceNow(prev, new Date(), timeZone));
+    // Also right away: a page the router kept alive while hidden has no timer running, so on
+    // return it may be days behind. Same date means the same Date object, so no re-render.
+    check();
+    const timer = setInterval(check, 60_000);
     return () => clearInterval(timer);
   }, [timeZone]);
   return now;
