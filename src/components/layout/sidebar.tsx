@@ -8,7 +8,6 @@ export function Sidebar() {
         <Logo />
       </div>
       <SidebarNav />
-      <p className="mt-auto px-3 text-xs text-fg-subtle">Phase 1 · sample data</p>
     </aside>
   );
 }

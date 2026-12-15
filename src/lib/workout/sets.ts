@@ -8,7 +8,6 @@ import type { SessionSetInput, WorkoutSetResponse } from "../../types/workouts.t
  */
 
 export const MAX_REPS = 100;
-export const MAX_WEIGHT_TEXT = "9999.99";
 
 export type Parsed<T> = { ok: true; value: T } | { ok: false; message: string };
 

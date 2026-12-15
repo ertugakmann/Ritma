@@ -2,7 +2,7 @@
 
 Personal fitness and workout-consistency tracker. Mobile-first, dark by default, PWA-ready.
 
-**Status: Phase 2** — the frontend (Phase 1) still runs on mock data; the backend foundation (FastAPI + PostgreSQL + Alembic) is in place with health endpoints only. No authentication, models or business logic yet, and the frontend does not call the API yet.
+**Status:** feature-complete for the planned scope. The frontend (Next.js) talks to the FastAPI backend over REST with cookie sessions: sign-up and login, programmes (create, rename, weekly schedule, activate, archive, delete), workout sessions, progress and the dashboard. The Analytics page is still a placeholder.
 
 ## Frontend
 
@@ -16,7 +16,8 @@ Personal fitness and workout-consistency tracker. Mobile-first, dark by default,
 ### Notes
 
 - Design tokens live in `src/app/globals.css` (`@theme`).
-- The frontend will talk to the FastAPI backend over REST in a later phase; no API client exists yet. Only FastAPI accesses PostgreSQL.
+- The frontend calls the FastAPI backend over REST through `src/lib/api/` (session cookie, `NEXT_PUBLIC_API_URL`). Only FastAPI accesses PostgreSQL.
+- `npm test` runs the frontend unit tests (Node's built-in runner).
 
 ## Backend (`backend/`)
 
@@ -89,7 +90,7 @@ pytest -m integration     # needs PostgreSQL running and a root .env
 
 ### 6. Migrations (Alembic)
 
-Run from `backend/`. The database URL comes from the application settings; nothing is set in `alembic.ini`. There are no models or migrations yet (Phase 3).
+Run from `backend/`. The database URL comes from the application settings; nothing is set in `alembic.ini`. Migrations live in `backend/alembic/versions/`.
 
 ```bash
 alembic current                                  # checks connectivity / shows applied revision

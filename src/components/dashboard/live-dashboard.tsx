@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo } from "react";
 import type { ReactNode } from "react";
 import { getWorkoutStreak } from "@/lib/api/analytics";
 import { getCurrentSession, getSessionHistory } from "@/lib/api/sessions";
@@ -11,6 +11,7 @@ import { collectSessionsSince } from "@/lib/dashboard/overview";
 import type { WeekSessions } from "@/lib/dashboard/overview";
 import { currentWeek } from "@/lib/week";
 import type { CurrentWeek } from "@/lib/week";
+import { useNow } from "@/lib/use-now";
 import { StreakOverview } from "./streak-overview";
 import { TodaysWorkout } from "./todays-workout";
 import { WeeklyOverview } from "./weekly-overview";
@@ -28,8 +29,8 @@ export function LiveDashboard({ rest }: { rest: ReactNode }) {
   const auth = useAuth();
   const timeZone = auth.status === "authenticated" ? auth.user.timezone : null;
 
-  // Taken once per mount: the week does not roll over while the page stays open.
-  const [now] = useState(() => new Date());
+  // Replaced at the user's midnight (like the header's date), so "today" never goes stale while the page stays open.
+  const now = useNow(timeZone);
   const week = useMemo<CurrentWeek | null>(() => {
     if (!timeZone) return null;
     try {
